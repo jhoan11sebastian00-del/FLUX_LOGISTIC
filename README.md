@@ -52,12 +52,10 @@ normalizados; Firebase podría añadirse de forma acotada para autenticación ge
 o telemetría de alta frecuencia. No se recomienda duplicar los estados transaccionales
 de los envíos en ambas bases.
 
-La arquitectura y sus decisiones se explican en `/arquitectura`. Se elaboraron a
-partir del modelo relacional y `BD_FLUX.sql`, el diseño de colecciones Firestore, el
-mapa de navegación, la maqueta móvil, el Lean Canvas, el plan de negocio, la propuesta
-de investigación y la selección de herramientas de prototipado. Las cifras de
-investigación publicadas en esos documentos requieren validar sus datos de origen
-antes de presentarse como resultados comprobados.
+La arquitectura y sus decisiones se explican en `/arquitectura` y sintetizan el
+análisis de requisitos, modelo de datos, navegación y propuesta de negocio del
+prototipo. Los documentos fuente y evidencias originales se conservan fuera de este
+repositorio.
 
 ## Calidad y optimización web
 

@@ -7,6 +7,8 @@ import { useDocumentTitle } from '../hooks/useDocumentTitle.js';
 
 const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
 const PHONE_REGEX = /^\d{7,15}$/;
+const VEHICULOS_VALIDOS = ['1-3', '4-10', '11+'];
+const ROLES_REGISTRO = ['coordinador', 'conductor'];
 
 const INITIAL_LOGIN = { usuario: '', contrasena: '' };
 const INITIAL_REGISTRO = {
@@ -14,33 +16,45 @@ const INITIAL_REGISTRO = {
   empresa: '',
   email: '',
   telefono: '',
-  rol: 'admin',
+  rol: 'coordinador',
   vehiculos: '4-10',
   contrasena: '',
   contrasenaConfirm: '',
+  terminos: false,
 };
 
 function validateLogin(values) {
   const errors = {};
-  if (!values.usuario.trim()) errors.usuario = 'Ingresa tu usuario o correo electrónico.';
-  if (!values.contrasena) errors.contrasena = 'Ingresa tu contraseña.';
+  if (!values.usuario.trim() || values.usuario.trim().length > 120) {
+    errors.usuario = 'Ingresa tu usuario o correo (máximo 120 caracteres).';
+  }
+  if (!values.contrasena || values.contrasena.length > 128) {
+    errors.contrasena = 'Ingresa tu contraseña (máximo 128 caracteres).';
+  }
   return errors;
 }
 
 function validateRegistro(values) {
   const errors = {};
-  if (values.nombre.trim().length < 2) errors.nombre = 'Mínimo 2 caracteres.';
-  if (values.empresa.trim().length < 2) errors.empresa = 'Ingresa el nombre de tu empresa.';
-  if (!EMAIL_REGEX.test(values.email.trim())) errors.email = 'Correo electrónico inválido.';
+  const nombre = values.nombre.trim();
+  const empresa = values.empresa.trim();
+  const email = values.email.trim();
+  if (nombre.length < 2 || nombre.length > 100) errors.nombre = 'Usa entre 2 y 100 caracteres.';
+  if (empresa.length < 2 || empresa.length > 120) errors.empresa = 'Usa entre 2 y 120 caracteres.';
+  if (email.length > 120 || !EMAIL_REGEX.test(email)) errors.email = 'Correo inválido (máximo 120 caracteres).';
   if (!PHONE_REGEX.test(values.telefono.replace(/\s+/g, ''))) {
     errors.telefono = 'Ingresa entre 7 y 15 dígitos.';
   }
-  if (values.contrasena.length < 6) {
-    errors.contrasena = 'Mínimo 6 caracteres.';
+  if (values.telefono.trim().length > 20) errors.telefono = 'El teléfono no puede superar 20 caracteres.';
+  if (!ROLES_REGISTRO.includes(values.rol)) errors.rol = 'Selecciona un rol válido.';
+  if (!VEHICULOS_VALIDOS.includes(values.vehiculos)) errors.vehiculos = 'Selecciona una cantidad válida.';
+  if (values.contrasena.length < 8 || values.contrasena.length > 128) {
+    errors.contrasena = 'La contraseña debe tener entre 8 y 128 caracteres.';
   }
   if (values.contrasenaConfirm !== values.contrasena || !values.contrasenaConfirm) {
     errors.contrasenaConfirm = 'Las contraseñas no coinciden.';
   }
+  if (values.terminos !== true) errors.terminos = 'Debes aceptar el tratamiento de datos personales.';
   return errors;
 }
 
@@ -151,8 +165,8 @@ export default function AuthPage({ initialTab = 'login' }) {
   };
 
   const handleRegChange = (e) => {
-    const { name, value } = e.target;
-    const next = { ...regValues, [name]: value };
+    const { name, type, value, checked } = e.target;
+    const next = { ...regValues, [name]: type === 'checkbox' ? checked : value };
     setRegValues(next);
     if (regErrors[name] || name === 'contrasena') {
       const reval = validateRegistro(next);
@@ -181,8 +195,11 @@ export default function AuthPage({ initialTab = 'login' }) {
       empresa: true,
       email: true,
       telefono: true,
+      rol: true,
+      vehiculos: true,
       contrasena: true,
       contrasenaConfirm: true,
+      terminos: true,
     });
 
     if (Object.keys(errs).length > 0) {
@@ -306,6 +323,7 @@ export default function AuthPage({ initialTab = 'login' }) {
                     autoCapitalize="none"
                     spellCheck={false}
                     required
+                    maxLength={120}
                     aria-invalid={Boolean(loginTouched.usuario && loginErrors.usuario)}
                     aria-describedby={loginErrors.usuario ? `${baseId}-usuario-err` : undefined}
                   />
@@ -331,6 +349,7 @@ export default function AuthPage({ initialTab = 'login' }) {
                       placeholder="Tu contraseña"
                       autoComplete="current-password"
                       required
+                      maxLength={128}
                       aria-invalid={Boolean(loginTouched.contrasena && loginErrors.contrasena)}
                       aria-describedby={loginErrors.contrasena ? `${baseId}-pass-err` : undefined}
                     />
@@ -396,6 +415,7 @@ export default function AuthPage({ initialTab = 'login' }) {
                     autoComplete="name"
                     required
                     minLength={2}
+                    maxLength={100}
                     aria-invalid={Boolean(regTouched.nombre && regErrors.nombre)}
                     aria-describedby={regErrors.nombre ? `${baseId}-rnom-err` : undefined}
                   />
@@ -419,6 +439,7 @@ export default function AuthPage({ initialTab = 'login' }) {
                     autoComplete="organization"
                     required
                     minLength={2}
+                    maxLength={120}
                     aria-invalid={Boolean(regTouched.empresa && regErrors.empresa)}
                     aria-describedby={regErrors.empresa ? `${baseId}-remp-err` : undefined}
                   />
@@ -445,6 +466,7 @@ export default function AuthPage({ initialTab = 'login' }) {
                     autoCapitalize="none"
                     spellCheck={false}
                     required
+                    maxLength={120}
                     aria-invalid={Boolean(regTouched.email && regErrors.email)}
                     aria-describedby={regErrors.email ? `${baseId}-rem-err` : undefined}
                   />
@@ -469,6 +491,7 @@ export default function AuthPage({ initialTab = 'login' }) {
                     autoComplete="tel"
                     required
                     pattern="\d{7,15}"
+                    maxLength={20}
                     aria-invalid={Boolean(regTouched.telefono && regErrors.telefono)}
                     aria-describedby={regErrors.telefono ? `${baseId}-rtel-err` : undefined}
                   />
@@ -478,25 +501,46 @@ export default function AuthPage({ initialTab = 'login' }) {
                 </div>
 
                 <div className="field-group">
-                  <label htmlFor={`${baseId}-reg-rol`}>Rol</label>
-                  <select id={`${baseId}-reg-rol`} name="rol" value={regValues.rol} onChange={handleRegChange}>
-                    <option value="admin">Administrador de Flota</option>
+                  <label htmlFor={`${baseId}-reg-rol`}>
+                    Rol <span className="req" aria-hidden="true">*</span>
+                  </label>
+                  <select
+                    id={`${baseId}-reg-rol`}
+                    name="rol"
+                    value={regValues.rol}
+                    onChange={handleRegChange}
+                    onBlur={handleRegBlur}
+                    aria-invalid={Boolean(regTouched.rol && regErrors.rol)}
+                    aria-describedby={regErrors.rol ? `${baseId}-rrol-err` : undefined}
+                  >
+                    <option value="coordinador">Coordinador de Flota</option>
                     <option value="conductor">Conductor</option>
                   </select>
+                  {regTouched.rol && regErrors.rol && (
+                    <p id={`${baseId}-rrol-err`} className="field-error">{regErrors.rol}</p>
+                  )}
                 </div>
 
                 <div className="field-group">
-                  <label htmlFor={`${baseId}-reg-veh`}>Cantidad de Vehículos</label>
+                  <label htmlFor={`${baseId}-reg-veh`}>
+                    Cantidad de Vehículos <span className="req" aria-hidden="true">*</span>
+                  </label>
                   <select
                     id={`${baseId}-reg-veh`}
                     name="vehiculos"
                     value={regValues.vehiculos}
                     onChange={handleRegChange}
+                    onBlur={handleRegBlur}
+                    aria-invalid={Boolean(regTouched.vehiculos && regErrors.vehiculos)}
+                    aria-describedby={regErrors.vehiculos ? `${baseId}-rveh-err` : undefined}
                   >
                     <option value="1-3">1 a 3 vehículos</option>
                     <option value="4-10">4 a 10 vehículos</option>
                     <option value="11+">Más de 10</option>
                   </select>
+                  {regTouched.vehiculos && regErrors.vehiculos && (
+                    <p id={`${baseId}-rveh-err`} className="field-error">{regErrors.vehiculos}</p>
+                  )}
                 </div>
 
                 <div className="field-group">
@@ -504,7 +548,7 @@ export default function AuthPage({ initialTab = 'login' }) {
                     Contraseña <span className="req" aria-hidden="true">*</span>
                   </label>
                   <span id={`${baseId}-pass-hint`} className="field-hint">
-                    Mínimo 6 caracteres.
+                    Entre 8 y 128 caracteres.
                   </span>
                   <div className="password-wrap">
                     <input
@@ -516,7 +560,8 @@ export default function AuthPage({ initialTab = 'login' }) {
                       onBlur={handleRegBlur}
                       placeholder="Contraseña segura"
                       autoComplete="new-password"
-                      minLength={6}
+                      minLength={8}
+                      maxLength={128}
                       required
                       aria-invalid={Boolean(regTouched.contrasena && regErrors.contrasena)}
                       aria-describedby={`${baseId}-pass-hint${regErrors.contrasena ? ` ${baseId}-rpass-err` : ''}`}
@@ -551,6 +596,7 @@ export default function AuthPage({ initialTab = 'login' }) {
                     placeholder="Repite contraseña"
                     autoComplete="new-password"
                     required
+                    maxLength={128}
                     aria-invalid={Boolean(regTouched.contrasenaConfirm && regErrors.contrasenaConfirm)}
                     aria-describedby={regErrors.contrasenaConfirm ? `${baseId}-rpass2-err` : undefined}
                   />
@@ -558,6 +604,26 @@ export default function AuthPage({ initialTab = 'login' }) {
                     <p id={`${baseId}-rpass2-err`} className="field-error">
                       {regErrors.contrasenaConfirm}
                     </p>
+                  )}
+                </div>
+
+                <div className="field-group span-full consent-field">
+                  <label className="consent-label" htmlFor={`${baseId}-reg-terminos`}>
+                    <input
+                      id={`${baseId}-reg-terminos`}
+                      type="checkbox"
+                      name="terminos"
+                      checked={regValues.terminos}
+                      onChange={handleRegChange}
+                      onBlur={handleRegBlur}
+                      required
+                      aria-invalid={Boolean(regTouched.terminos && regErrors.terminos)}
+                      aria-describedby={regErrors.terminos ? `${baseId}-terms-err` : undefined}
+                    />
+                    <span>Acepto los términos del servicio y autorizo el tratamiento de mis datos personales.</span>
+                  </label>
+                  {regTouched.terminos && regErrors.terminos && (
+                    <p id={`${baseId}-terms-err`} className="field-error">{regErrors.terminos}</p>
                   )}
                 </div>
 

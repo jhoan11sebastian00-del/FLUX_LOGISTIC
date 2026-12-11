@@ -5,19 +5,21 @@ const AuthContext = createContext(null);
 export function AuthProvider({ children }) {
   const [user, setUser] = useState(null);
   const [loading, setLoading] = useState(true);
+  const [sessionError, setSessionError] = useState('');
 
   const refreshSession = useCallback(async () => {
     setLoading(true);
+    setSessionError('');
     try {
       const res = await fetch('/api/auth/me', { credentials: 'same-origin' });
-      if (res.ok) {
-        const data = await res.json();
-        setUser(data.user || null);
-      } else {
-        setUser(null);
-      }
-    } catch {
+      if (!res.ok) throw new Error(`Session request failed with status ${res.status}`);
+      const data = await res.json();
+      if (data.ok !== true) throw new Error('Session response was not successful');
+      setUser(data.user || null);
+    } catch (error) {
       setUser(null);
+      setSessionError('No se pudo verificar la sesión. Comprueba la conexión e inténtalo de nuevo.');
+      console.error('[FLUX Session]', error);
     } finally {
       setLoading(false);
     }
@@ -27,19 +29,37 @@ export function AuthProvider({ children }) {
     refreshSession();
   }, [refreshSession]);
 
+  const setAuthenticatedUser = useCallback((nextUser) => {
+    setUser(nextUser);
+    setSessionError('');
+  }, []);
+
   const logout = useCallback(async () => {
+    setSessionError('');
     try {
-      await fetch('/api/auth/logout', {
+      const res = await fetch('/api/auth/logout', {
         method: 'POST',
         credentials: 'same-origin',
       });
-    } finally {
+      if (!res.ok) throw new Error(`Logout request failed with status ${res.status}`);
       setUser(null);
+      return true;
+    } catch (error) {
+      setSessionError('No se pudo cerrar la sesión. Inténtalo de nuevo.');
+      console.error('[FLUX Logout]', error);
+      return false;
     }
   }, []);
 
   return (
-    <AuthContext.Provider value={{ user, loading, setUser, refreshSession, logout }}>
+    <AuthContext.Provider value={{
+      user,
+      loading,
+      sessionError,
+      setUser: setAuthenticatedUser,
+      refreshSession,
+      logout,
+    }}>
       {children}
     </AuthContext.Provider>
   );

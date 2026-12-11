@@ -18,6 +18,8 @@ const VALID_SPA_ROUTES = new Set([
   '/login',
   '/registro',
   '/menu',
+  '/prototipo',
+  '/arquitectura',
 ]);
 
 app.disable('x-powered-by');

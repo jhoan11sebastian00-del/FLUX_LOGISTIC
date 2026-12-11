@@ -132,11 +132,11 @@ export default function HomePage() {
               Plataforma de optimización logística para empresas de transporte y mensajería en Colombia. Reduce costos de gasolina, planifica rutas inteligentes y ofrece rastreo en tiempo real.
             </p>
             <div className="hero-actions">
-              <a href="#planes" className="btn btn-primary">
-                Ver Planes <ArrowRightIcon />
-              </a>
-              <a href="#como-funciona" className="btn btn-ghost">
-                Ver App Móvil
+              <Link to="/prototipo" className="btn btn-primary">
+                Abrir consola <ArrowRightIcon />
+              </Link>
+              <a href="#planes" className="btn btn-ghost">
+                Ver Planes
               </a>
             </div>
 
@@ -285,9 +285,9 @@ export default function HomePage() {
             <article className="flux-card pricing-card">
               <h3>Plan Básico</h3>
               <p className="price">
-                $45.000 <span>COP / mes / vehículo</span>
+                $180.000 <span>COP / mes / vehículo</span>
               </p>
-              <p className="price-note">+ Fee de implementación ($150.000 COP)</p>
+              <p className="price-note">Implementación inicial desde $3.500.000 COP por empresa.</p>
               <ul className="check-list">
                 <li><CheckIcon className="icon-teal" /> Optimización de rutas básica</li>
                 <li><CheckIcon className="icon-teal" /> App móvil para conductores</li>
@@ -303,9 +303,9 @@ export default function HomePage() {
               <span className="pill-recommended">Recomendado</span>
               <h3>Plan Profesional</h3>
               <p className="price">
-                $75.000 <span>COP / mes / vehículo</span>
+                $260.000 <span>COP / mes / vehículo</span>
               </p>
-              <p className="price-note">+ Fee de implementación ($250.000 COP con capacitación)</p>
+              <p className="price-note">Implementación inicial desde $3.500.000 COP por empresa.</p>
               <ul className="check-list">
                 <li><CheckIcon className="icon-teal" /> <strong>Todo lo del Plan Básico</strong></li>
                 <li><CheckIcon className="icon-teal" /> Re-optimización en vivo</li>
@@ -332,6 +332,10 @@ export default function HomePage() {
               </Link>
             </article>
           </div>
+          <p className="pricing-volume-note">
+            Más de 20 vehículos: descuento por volumen del 10% sobre la suscripción mensual.
+            Valores de referencia del plan de negocio; sujetos a validación comercial.
+          </p>
         </div>
       </section>
 

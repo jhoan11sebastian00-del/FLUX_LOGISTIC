@@ -10,22 +10,30 @@ const INITIAL_FORM = {
   email: '',
   vehiculos: '4-10',
   mensaje: '',
+  aceptaTratamiento: false,
 };
 
 function validateContact(values) {
   const errors = {};
-  if (values.nombre.trim().length < 2) {
-    errors.nombre = 'Ingresa tu nombre completo (mínimo 2 caracteres).';
+  const nombre = values.nombre.trim();
+  const empresa = values.empresa.trim();
+  const email = values.email.trim();
+  const mensaje = values.mensaje.trim();
+  if (nombre.length < 2 || nombre.length > 100) {
+    errors.nombre = 'Ingresa tu nombre completo (de 2 a 100 caracteres).';
   }
-  if (values.empresa.trim().length < 2) {
-    errors.empresa = 'Ingresa el nombre de tu empresa o pyme.';
+  if (empresa.length < 2 || empresa.length > 120) {
+    errors.empresa = 'Ingresa el nombre de tu empresa (de 2 a 120 caracteres).';
   }
-  if (!EMAIL_REGEX.test(values.email.trim())) {
-    errors.email = 'Ingresa un correo electrónico válido (ejemplo@empresa.com).';
+  if (email.length > 120 || !EMAIL_REGEX.test(email)) {
+    errors.email = 'Ingresa un correo válido de máximo 120 caracteres.';
   }
-  if (values.mensaje.trim() && values.mensaje.trim().length < 5) {
-    errors.mensaje = 'Si escribes un mensaje, usa al menos 5 caracteres.';
+  if (!['1-3', '4-10', '11+'].includes(values.vehiculos)) {
+    errors.vehiculos = 'Selecciona un rango válido de vehículos.';
   }
+  if (mensaje && mensaje.length < 5) errors.mensaje = 'Si escribes un mensaje, usa al menos 5 caracteres.';
+  if (mensaje.length > 1000) errors.mensaje = 'El mensaje no puede superar 1000 caracteres.';
+  if (values.aceptaTratamiento !== true) errors.aceptaTratamiento = 'Autoriza el tratamiento de tus datos para enviar la solicitud.';
   return errors;
 }
 
@@ -40,8 +48,8 @@ export default function ContactForm({ compact = false, headingId }) {
   const isSubmitting = status.type === 'loading';
 
   const handleChange = (e) => {
-    const { name, value } = e.target;
-    const nextValues = { ...values, [name]: value };
+    const { name, type, value, checked } = e.target;
+    const nextValues = { ...values, [name]: type === 'checkbox' ? checked : value };
     setValues(nextValues);
 
     // Limpiar el error del campo tan pronto el usuario corrige el valor
@@ -61,7 +69,14 @@ export default function ContactForm({ compact = false, headingId }) {
   const handleSubmit = async (e) => {
     e.preventDefault();
     const errors = validateContact(values);
-    setTouched({ nombre: true, empresa: true, email: true, mensaje: true });
+    setTouched({
+      nombre: true,
+      empresa: true,
+      email: true,
+      vehiculos: true,
+      mensaje: true,
+      aceptaTratamiento: true,
+    });
 
     if (Object.keys(errors).length > 0) {
       setFieldErrors(errors);
@@ -139,6 +154,7 @@ export default function ContactForm({ compact = false, headingId }) {
           autoComplete="name"
           required
           minLength={2}
+          maxLength={100}
           aria-invalid={Boolean(touched.nombre && fieldErrors.nombre)}
           aria-describedby={fieldErrors.nombre ? `${formId}-nombre-err` : undefined}
         />
@@ -164,6 +180,7 @@ export default function ContactForm({ compact = false, headingId }) {
           autoComplete="organization"
           required
           minLength={2}
+          maxLength={120}
           aria-invalid={Boolean(touched.empresa && fieldErrors.empresa)}
           aria-describedby={fieldErrors.empresa ? `${formId}-empresa-err` : undefined}
         />
@@ -192,6 +209,7 @@ export default function ContactForm({ compact = false, headingId }) {
           autoCapitalize="none"
           spellCheck={false}
           required
+          maxLength={120}
           aria-invalid={Boolean(touched.email && fieldErrors.email)}
           aria-describedby={fieldErrors.email ? `${formId}-email-err` : undefined}
         />
@@ -209,11 +227,16 @@ export default function ContactForm({ compact = false, headingId }) {
           name="vehiculos"
           value={values.vehiculos}
           onChange={handleChange}
+          aria-invalid={Boolean(touched.vehiculos && fieldErrors.vehiculos)}
+          aria-describedby={fieldErrors.vehiculos ? `${formId}-vehiculos-err` : undefined}
         >
           <option value="1-3">1 a 3 vehículos</option>
           <option value="4-10">4 a 10 vehículos</option>
           <option value="11+">Más de 10 vehículos</option>
         </select>
+        {touched.vehiculos && fieldErrors.vehiculos && (
+          <p id={`${formId}-vehiculos-err`} className="field-error">{fieldErrors.vehiculos}</p>
+        )}
       </div>
 
       <div className="field-group span-full">
@@ -226,6 +249,7 @@ export default function ContactForm({ compact = false, headingId }) {
           onChange={handleChange}
           onBlur={handleBlur}
           placeholder="Cuéntanos sobre tus rutas o ciudad de operación..."
+          maxLength={1000}
           aria-invalid={Boolean(touched.mensaje && fieldErrors.mensaje)}
           aria-describedby={fieldErrors.mensaje ? `${formId}-msg-err` : undefined}
         />
@@ -233,6 +257,26 @@ export default function ContactForm({ compact = false, headingId }) {
           <p id={`${formId}-msg-err`} className="field-error">
             {fieldErrors.mensaje}
           </p>
+        )}
+      </div>
+
+      <div className="field-group span-full consent-field">
+        <label className="consent-label" htmlFor={`${formId}-consentimiento`}>
+          <input
+            id={`${formId}-consentimiento`}
+            type="checkbox"
+            name="aceptaTratamiento"
+            checked={values.aceptaTratamiento}
+            onChange={handleChange}
+            onBlur={handleBlur}
+            required
+            aria-invalid={Boolean(touched.aceptaTratamiento && fieldErrors.aceptaTratamiento)}
+            aria-describedby={fieldErrors.aceptaTratamiento ? `${formId}-consent-err` : undefined}
+          />
+          <span>Autorizo el tratamiento de mis datos personales para gestionar esta solicitud.</span>
+        </label>
+        {touched.aceptaTratamiento && fieldErrors.aceptaTratamiento && (
+          <p id={`${formId}-consent-err`} className="field-error">{fieldErrors.aceptaTratamiento}</p>
         )}
       </div>
 

@@ -25,8 +25,8 @@ export default function Navbar() {
   }, [menuOpen]);
 
   const handleLogout = async () => {
-    await logout();
-    navigate('/login');
+    const closed = await logout();
+    if (closed) navigate('/login');
   };
 
   return (
@@ -83,6 +83,16 @@ export default function Navbar() {
             <li>
               <NavLink to="/contacto" className={({ isActive }) => `nav-item-link ${isActive ? 'is-active' : ''}`}>
                 Contacto
+              </NavLink>
+            </li>
+            <li>
+              <NavLink to="/prototipo" className={({ isActive }) => `nav-item-link ${isActive ? 'is-active' : ''}`}>
+                Consola
+              </NavLink>
+            </li>
+            <li>
+              <NavLink to="/arquitectura" className={({ isActive }) => `nav-item-link ${isActive ? 'is-active' : ''}`}>
+                Arquitectura
               </NavLink>
             </li>
           </ul>

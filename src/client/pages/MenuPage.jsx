@@ -116,9 +116,14 @@ export default function MenuPage() {
         method: 'PATCH',
         credentials: 'same-origin',
       });
-      if (res.ok) {
-        await fetchRutas(filtroEstado, busqueda);
+      const data = await res.json();
+      if (!res.ok) {
+        setDataError(data.error || 'No se pudo actualizar el estado de la ruta.');
+        return;
       }
+      await fetchRutas(filtroEstado, busqueda);
+    } catch {
+      setDataError('Error de conexión al actualizar el estado de la ruta.');
     } finally {
       setUpdatingId(null);
     }
@@ -184,8 +189,8 @@ export default function MenuPage() {
   };
 
   const handleLogout = async () => {
-    await logout();
-    navigate('/login');
+    const closed = await logout();
+    if (closed) navigate('/login');
   };
 
   return (

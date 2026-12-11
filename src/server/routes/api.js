@@ -8,30 +8,42 @@ const SESSION_COOKIE = 'flux_session';
 const SESSION_SECRET = process.env.FLUX_SESSION_SECRET || 'flux-adso-sena-2026-dev-secret';
 const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
 const PHONE_REGEX = /^\d{7,15}$/;
-const PLATE_REGEX = /^[A-Z]{3}-\d{3}$/;
 const VEHICULOS_VALIDOS = new Set(['1-3', '4-10', '11+']);
-const ROLES_VALIDOS = new Set(['admin', 'conductor']);
+const ROLES_REGISTRO = new Set(['coordinador', 'conductor']);
 
 function cleanText(value, maxLen = 200) {
   if (typeof value !== 'string') return '';
   return value.trim().slice(0, maxLen);
 }
 
-function signSession(user) {
-  const payload = {
-    id: user.id,
+function exceedsMaxLength(value, maxLength) {
+  return typeof value === 'string' && value.trim().length > maxLength;
+}
+
+function getRolInfo(db, idRol) {
+  return db.roles.find((r) => r.id_rol === idRol) || { id_rol: 4, nombre_rol: 'cliente', descripcion: '' };
+}
+
+function serializeUser(db, user) {
+  const rolObj = getRolInfo(db, user.id_rol);
+  return {
+    id_usuario: user.id_usuario,
     usuario: user.usuario,
-    email: user.email,
-    nombre: user.nombre,
-    empresa: user.empresa,
-    rol: user.rol,
+    nombre: `${user.nombre} ${user.apellido}`.trim(),
+    email: user.correo,
+    empresa: user.empresa || 'FLUX Logistic Pyme',
+    rol: rolObj.nombre_rol,
+    id_rol: rolObj.id_rol,
+  };
+}
+
+function signSession(userPayload) {
+  const payload = {
+    ...userPayload,
     exp: Date.now() + 1000 * 60 * 60 * 12,
   };
   const encoded = Buffer.from(JSON.stringify(payload)).toString('base64url');
-  const signature = crypto
-    .createHmac('sha256', SESSION_SECRET)
-    .update(encoded)
-    .digest('base64url');
+  const signature = crypto.createHmac('sha256', SESSION_SECRET).update(encoded).digest('base64url');
   return `${encoded}.${signature}`;
 }
 
@@ -40,30 +52,21 @@ function parseCookies(cookieHeader = '') {
   for (const part of cookieHeader.split(';')) {
     const idx = part.indexOf('=');
     if (idx > 0) {
-      const key = part.slice(0, idx).trim();
-      const val = part.slice(idx + 1).trim();
-      cookies[key] = decodeURIComponent(val);
+      cookies[part.slice(0, idx).trim()] = decodeURIComponent(part.slice(idx + 1).trim());
     }
   }
   return cookies;
 }
 
 function verifySession(req) {
-  const cookies = parseCookies(req.headers.cookie);
-  const token = cookies[SESSION_COOKIE];
+  const token = parseCookies(req.headers.cookie)[SESSION_COOKIE];
   if (!token || !token.includes('.')) return null;
 
   const [encoded, signature] = token.split('.');
-  const expected = crypto
-    .createHmac('sha256', SESSION_SECRET)
-    .update(encoded)
-    .digest('base64url');
-
+  const expected = crypto.createHmac('sha256', SESSION_SECRET).update(encoded).digest('base64url');
   const sigBuf = Buffer.from(signature);
   const expBuf = Buffer.from(expected);
-  if (sigBuf.length !== expBuf.length || !crypto.timingSafeEqual(sigBuf, expBuf)) {
-    return null;
-  }
+  if (sigBuf.length !== expBuf.length || !crypto.timingSafeEqual(sigBuf, expBuf)) return null;
 
   try {
     const payload = JSON.parse(Buffer.from(encoded, 'base64url').toString('utf-8'));
@@ -95,15 +98,78 @@ function requireAuth(req, res, next) {
   return next();
 }
 
-router.get('/health', (_req, res) => {
-  res.json({
-    ok: true,
-    service: 'FLUX Logistic API',
-    timestamp: new Date().toISOString(),
+/**
+ * Fórmula de Haversine para calcular distancia geodésica en kilómetros entre dos coordenadas.
+ */
+function haversineKm(lat1, lng1, lat2, lng2) {
+  const R = 6371;
+  const toRad = (deg) => (deg * Math.PI) / 180;
+  const dLat = toRad(lat2 - lat1);
+  const dLng = toRad(lng2 - lng1);
+  const a =
+    Math.sin(dLat / 2) ** 2 +
+    Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) * Math.sin(dLng / 2) ** 2;
+  return R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+}
+
+function enrichEnvios(db) {
+  return db.envios.map((envio) => {
+    const cliente = db.usuarios.find((u) => u.id_usuario === envio.id_cliente);
+    const coordinador = db.usuarios.find((u) => u.id_usuario === envio.id_coordinador);
+    const vehiculo = db.vehiculos.find((v) => v.id_vehiculo === envio.id_vehiculo);
+    const conductor = vehiculo ? db.usuarios.find((u) => u.id_usuario === vehiculo.id_conductor) : null;
+    const ruta = db.rutas.find((r) => r.id_ruta === envio.id_ruta);
+    const paquetes = db.paquetes
+      .filter((p) => p.id_envio === envio.id_envio)
+      .map((p) => ({
+        ...p,
+        categoria: db.categorias.find((c) => c.id_categoria === p.id_categoria)?.nombre || 'General',
+      }));
+    const eventos = db.seguimiento
+      .filter((s) => s.id_envio === envio.id_envio)
+      .sort((a, b) => a.fecha_hora.localeCompare(b.fecha_hora));
+
+    return {
+      ...envio,
+      clienteNombre: cliente ? `${cliente.nombre} ${cliente.apellido}` : 'Cliente',
+      coordinadorNombre: coordinador ? `${coordinador.nombre} ${coordinador.apellido}` : 'Sin asignar',
+      vehiculoPlaca: vehiculo?.placa || 'Sin asignar',
+      vehiculoDetalle: vehiculo ? `${vehiculo.marca} ${vehiculo.modelo}` : 'Por asignar',
+      conductorNombre: conductor ? `${conductor.nombre} ${conductor.apellido}` : 'Pendiente',
+      rutaNombre: ruta?.nombre_ruta || 'Ruta personalizada',
+      distanciaKm: ruta?.distancia_km || 0,
+      paquetes,
+      eventos,
+    };
   });
+}
+
+router.get('/health', (_req, res) => {
+  res.json({ ok: true, service: 'FLUX Logistic API', schema: 'BD_FLUX', timestamp: new Date().toISOString() });
 });
 
-// ==================== CONTACTO ====================
+// ==================== RASTREO PÚBLICO DE GUÍA ====================
+router.get('/tracking/:codigo', async (req, res, next) => {
+  try {
+    const codigo = cleanText(req.params.codigo, 30).toUpperCase();
+    const db = await readDb();
+    const enriquecidos = enrichEnvios(db);
+    const envio = enriquecidos.find((e) => e.codigo_envio.toUpperCase() === codigo);
+
+    if (!envio) {
+      return res.status(404).json({
+        ok: false,
+        error: `No encontramos ningún envío con el código "${codigo}". Prueba con FLX-20260001, FLX-20260002 o FLX-20260003.`,
+      });
+    }
+
+    return res.json({ ok: true, envio });
+  } catch (error) {
+    return next(error);
+  }
+});
+
+// ==================== CONTACTO COMERCIAL ====================
 router.post('/contacto', async (req, res, next) => {
   try {
     const nombre = cleanText(req.body?.nombre, 100);
@@ -111,13 +177,25 @@ router.post('/contacto', async (req, res, next) => {
     const email = cleanText(req.body?.email, 120).toLowerCase();
     const vehiculos = cleanText(req.body?.vehiculos, 20) || '4-10';
     const mensaje = cleanText(req.body?.mensaje, 1000);
+    const aceptaTratamiento = req.body?.aceptaTratamiento === true;
 
     const fields = {};
-    if (nombre.length < 2) fields.nombre = 'Ingresa tu nombre completo (mínimo 2 caracteres).';
-    if (empresa.length < 2) fields.empresa = 'Ingresa el nombre de tu empresa o pyme.';
-    if (!EMAIL_REGEX.test(email)) fields.email = 'Ingresa un correo electrónico válido.';
+    if (nombre.length < 2 || exceedsMaxLength(req.body?.nombre, 100)) {
+      fields.nombre = 'Ingresa tu nombre completo (de 2 a 100 caracteres).';
+    }
+    if (empresa.length < 2 || exceedsMaxLength(req.body?.empresa, 120)) {
+      fields.empresa = 'Ingresa el nombre de tu empresa (de 2 a 120 caracteres).';
+    }
+    if (exceedsMaxLength(req.body?.email, 120) || !EMAIL_REGEX.test(email)) {
+      fields.email = 'Ingresa un correo válido (máximo 120 caracteres).';
+    }
     if (!VEHICULOS_VALIDOS.has(vehiculos)) fields.vehiculos = 'Selecciona un rango válido de vehículos.';
     if (mensaje && mensaje.length < 5) fields.mensaje = 'Si escribes un mensaje, usa al menos 5 caracteres.';
+    if (exceedsMaxLength(req.body?.mensaje, 1000)) fields.mensaje = 'El mensaje no puede superar 1000 caracteres.';
+    if (req.body?.mensaje != null && typeof req.body.mensaje !== 'string') {
+      fields.mensaje = 'El mensaje debe ser texto.';
+    }
+    if (!aceptaTratamiento) fields.aceptaTratamiento = 'Debes autorizar el tratamiento de tus datos personales.';
 
     if (Object.keys(fields).length > 0) {
       return res.status(400).json({
@@ -135,6 +213,8 @@ router.post('/contacto', async (req, res, next) => {
         email,
         vehiculos,
         mensaje: mensaje || 'Solicitud de asesoría comercial',
+        aceptaTratamiento,
+        consentimientoFecha: new Date().toISOString(),
         creadoEn: new Date().toISOString(),
       };
       db.contactos.push(registro);
@@ -151,24 +231,13 @@ router.post('/contacto', async (req, res, next) => {
   }
 });
 
-// ==================== AUTENTICACIÓN ====================
+// ==================== AUTENTICACIÓN (CON ROLES BD_FLUX) ====================
 router.get('/auth/me', (req, res) => {
   const session = verifySession(req);
   if (!session) {
     return res.status(200).json({ ok: true, authenticated: false, user: null });
   }
-  return res.json({
-    ok: true,
-    authenticated: true,
-    user: {
-      id: session.id,
-      usuario: session.usuario,
-      email: session.email,
-      nombre: session.nombre,
-      empresa: session.empresa,
-      rol: session.rol,
-    },
-  });
+  return res.json({ ok: true, authenticated: true, user: session });
 });
 
 router.post('/auth/login', async (req, res, next) => {
@@ -177,45 +246,37 @@ router.post('/auth/login', async (req, res, next) => {
     const contrasena = typeof req.body?.contrasena === 'string' ? req.body.contrasena : '';
 
     const fields = {};
-    if (!usuarioInput) fields.usuario = 'Ingresa tu usuario o correo electrónico.';
-    if (!contrasena) fields.contrasena = 'Ingresa tu contraseña.';
+    if (!usuarioInput || exceedsMaxLength(req.body?.usuario, 120)) {
+      fields.usuario = 'Ingresa tu usuario o correo (máximo 120 caracteres).';
+    }
+    if (!contrasena || contrasena.length > 128) {
+      fields.contrasena = 'Ingresa tu contraseña (máximo 128 caracteres).';
+    }
 
     if (Object.keys(fields).length > 0) {
-      return res.status(400).json({
-        ok: false,
-        error: 'Completa tus credenciales para ingresar.',
-        fields,
-      });
+      return res.status(400).json({ ok: false, error: 'Completa tus credenciales para ingresar.', fields });
     }
 
     const db = await readDb();
     const encontrado = db.usuarios.find(
-      (u) =>
-        u.usuario.toLowerCase() === usuarioInput ||
-        u.email.toLowerCase() === usuarioInput
+      (u) => u.usuario.toLowerCase() === usuarioInput || u.correo.toLowerCase() === usuarioInput
     );
 
     if (!encontrado || !verifyPassword(contrasena, encontrado.contrasenaHash)) {
       return res.status(401).json({
         ok: false,
-        error: 'Usuario o contraseña incorrectos. Prueba con usuario: admin y clave: 1234.',
+        error: 'Correo o contraseña incorrectos. Prueba con jhoan@flux.co (o admin) y clave 1234.',
       });
     }
 
-    const token = signSession(encontrado);
+    const userPayload = serializeUser(db, encontrado);
+    const token = signSession(userPayload);
     setSessionCookie(res, token);
 
     return res.json({
       ok: true,
-      message: `Bienvenido de nuevo, ${encontrado.nombre}.`,
-      user: {
-        id: encontrado.id,
-        usuario: encontrado.usuario,
-        email: encontrado.email,
-        nombre: encontrado.nombre,
-        empresa: encontrado.empresa,
-        rol: encontrado.rol,
-      },
+      message: `Bienvenido, ${userPayload.nombre}.`,
+      user: userPayload,
     });
   } catch (error) {
     return next(error);
@@ -224,55 +285,70 @@ router.post('/auth/login', async (req, res, next) => {
 
 router.post('/auth/registro', async (req, res, next) => {
   try {
-    const nombre = cleanText(req.body?.nombre, 100);
+    const nombreCompleto = cleanText(req.body?.nombre, 100);
     const empresa = cleanText(req.body?.empresa, 120);
     const email = cleanText(req.body?.email, 120).toLowerCase();
     const telefono = cleanText(req.body?.telefono, 20).replace(/\s+/g, '');
-    const rol = cleanText(req.body?.rol, 20) || 'admin';
+    const rolSolicitado = cleanText(req.body?.rol, 30) || 'coordinador';
     const vehiculos = cleanText(req.body?.vehiculos, 20) || '4-10';
     const contrasena = typeof req.body?.contrasena === 'string' ? req.body.contrasena : '';
     const contrasenaConfirm =
       typeof req.body?.contrasenaConfirm === 'string' ? req.body.contrasenaConfirm : '';
+    const terminos = req.body?.terminos === true;
 
     const fields = {};
-    if (nombre.length < 2) fields.nombre = 'Ingresa tu nombre completo (mínimo 2 caracteres).';
-    if (empresa.length < 2) fields.empresa = 'Ingresa el nombre de tu empresa.';
-    if (!EMAIL_REGEX.test(email)) fields.email = 'Ingresa un correo electrónico válido.';
-    if (!PHONE_REGEX.test(telefono)) fields.telefono = 'Ingresa un teléfono válido (7 a 15 dígitos).';
-    if (!ROLES_VALIDOS.has(rol)) fields.rol = 'Selecciona un rol válido.';
-    if (!VEHICULOS_VALIDOS.has(vehiculos)) fields.vehiculos = 'Selecciona una cantidad de vehículos válida.';
-    if (contrasena.length < 6) fields.contrasena = 'La contraseña debe tener al menos 6 caracteres.';
-    if (contrasena !== contrasenaConfirm) {
-      fields.contrasenaConfirm = 'Las contraseñas no coinciden.';
+    if (nombreCompleto.length < 2 || exceedsMaxLength(req.body?.nombre, 100)) {
+      fields.nombre = 'Ingresa tu nombre completo (de 2 a 100 caracteres).';
     }
+    if (empresa.length < 2 || exceedsMaxLength(req.body?.empresa, 120)) {
+      fields.empresa = 'Ingresa el nombre de tu empresa (de 2 a 120 caracteres).';
+    }
+    if (exceedsMaxLength(req.body?.email, 120) || !EMAIL_REGEX.test(email)) {
+      fields.email = 'Ingresa un correo válido (máximo 120 caracteres).';
+    }
+    if (!PHONE_REGEX.test(telefono) || exceedsMaxLength(req.body?.telefono, 20)) {
+      fields.telefono = 'Ingresa un teléfono válido (7 a 15 dígitos).';
+    }
+    if (!VEHICULOS_VALIDOS.has(vehiculos)) fields.vehiculos = 'Selecciona una cantidad válida.';
+    if (!ROLES_REGISTRO.has(rolSolicitado)) fields.rol = 'Selecciona un rol público válido.';
+    if (contrasena.length < 8 || contrasena.length > 128) {
+      fields.contrasena = 'La contraseña debe tener entre 8 y 128 caracteres.';
+    }
+    if (contrasenaConfirm.length > 128) fields.contrasenaConfirm = 'La contraseña no puede superar 128 caracteres.';
+    if (contrasena !== contrasenaConfirm) fields.contrasenaConfirm = 'Las contraseñas no coinciden.';
+    if (!terminos) fields.terminos = 'Debes aceptar los términos y el tratamiento de datos (Ley 1581).';
 
     if (Object.keys(fields).length > 0) {
-      return res.status(400).json({
-        ok: false,
-        error: 'Corrige los errores del formulario de registro.',
-        fields,
-      });
+      return res.status(400).json({ ok: false, error: 'Corrige los errores del formulario de registro.', fields });
     }
 
+    const [primerNombre, ...restoApellido] = nombreCompleto.split(/\s+/);
+
     const created = await updateDb((db) => {
-      const exists = db.usuarios.some((u) => u.email.toLowerCase() === email);
-      if (exists) {
+      if (db.usuarios.some((u) => u.correo.toLowerCase() === email)) {
         return null;
       }
-      const nuevoUsuario = {
-        id: (db.usuarios.at(-1)?.id || 0) + 1,
-        usuario: email,
-        email,
-        contrasenaHash: hashPassword(contrasena),
-        nombre,
-        empresa,
+      const rolObj =
+        db.roles.find((r) => r.nombre_rol === rolSolicitado) ||
+        db.roles.find((r) => r.nombre_rol === 'coordinador');
+
+      const nuevo = {
+        id_usuario: (db.usuarios.at(-1)?.id_usuario || 0) + 1,
+        usuario: email.split('@')[0],
+        nombre: primerNombre,
+        apellido: restoApellido.join(' ') || 'Pyme',
+        correo: email,
         telefono,
-        rol,
+        empresa,
         vehiculos,
-        creadoEn: new Date().toISOString(),
+        contrasenaHash: hashPassword(contrasena),
+        aceptaTratamiento: true,
+        consentimientoFecha: new Date().toISOString(),
+        id_rol: rolObj?.id_rol || 2,
+        activo: 1,
       };
-      db.usuarios.push(nuevoUsuario);
-      return nuevoUsuario;
+      db.usuarios.push(nuevo);
+      return nuevo;
     });
 
     if (!created) {
@@ -285,7 +361,7 @@ router.post('/auth/registro', async (req, res, next) => {
 
     return res.status(201).json({
       ok: true,
-      message: `¡Cuenta creada para "${empresa}"! Ahora puedes iniciar sesión con ${email}.`,
+      message: `¡Cuenta creada para "${empresa}"! Ya puedes ingresar con ${email}.`,
     });
   } catch (error) {
     return next(error);
@@ -297,117 +373,431 @@ router.post('/auth/logout', (_req, res) => {
   return res.json({ ok: true, message: 'Sesión cerrada correctamente.' });
 });
 
-// ==================== PANEL DE RUTAS ====================
-router.get('/rutas', requireAuth, async (req, res, next) => {
+// ==================== DASHBOARD & PREDICCIÓN IA (INICIO) ====================
+router.get('/dashboard', requireAuth, async (_req, res, next) => {
   try {
     const db = await readDb();
-    const estadoFiltro = cleanText(req.query?.estado, 30);
-    const busqueda = cleanText(req.query?.q, 60).toLowerCase();
+    const envios = enrichEnvios(db);
 
-    const rutasFiltradas = db.rutas.filter((ruta) => {
-      const coincideEstado = !estadoFiltro || estadoFiltro === 'Todos' || ruta.estado === estadoFiltro;
-      const coincideTexto =
-        !busqueda ||
-        ruta.placa.toLowerCase().includes(busqueda) ||
-        ruta.conductor.toLowerCase().includes(busqueda) ||
-        ruta.zona.toLowerCase().includes(busqueda);
-      return coincideEstado && coincideTexto;
-    });
+    const alertasIoT = db.sensores.filter((s) => s.estado === 'falla').length;
+    const alertasIA = db.seguimiento.filter((s) => s.tipo_evento === 'alerta_ia').length;
+    const vehiculosDisponibles = db.vehiculos.filter((v) => v.estado === 'disponible').length;
 
-    const totalEntregasHoy = db.rutas.reduce((acc, r) => acc + r.entregados, 0);
-    const totalProgramadas = db.rutas.reduce((acc, r) => acc + r.totalEntregas, 0);
-    const puntualidad = totalProgramadas > 0 ? Math.min(99, Math.round((totalEntregasHoy / totalProgramadas) * 100)) : 96;
+    // Serie histórica de demanda mensual (simulada + envíos actuales) y regresión lineal simple (JS)
+    const serieMensual = [
+      { mes: 'Ene', pedidos: 42 },
+      { mes: 'Feb', pedidos: 48 },
+      { mes: 'Mar', pedidos: 55 },
+      { mes: 'Abr', pedidos: 61 },
+      { mes: 'May', pedidos: 64 + db.envios.length },
+    ];
+
+    const n = serieMensual.length;
+    const sumX = serieMensual.reduce((acc, _, i) => acc + (i + 1), 0);
+    const sumY = serieMensual.reduce((acc, item) => acc + item.pedidos, 0);
+    const sumXY = serieMensual.reduce((acc, item, i) => acc + (i + 1) * item.pedidos, 0);
+    const sumX2 = serieMensual.reduce((acc, _, i) => acc + (i + 1) ** 2, 0);
+    const pendiente = (n * sumXY - sumX * sumY) / (n * sumX2 - sumX ** 2);
+    const intercepto = (sumY - pendiente * sumX) / n;
+
+    const proyeccionProximoMes = Math.round(pendiente * (n + 1) + intercepto);
 
     return res.json({
       ok: true,
-      resumen: {
-        vehiculosActivos: db.rutas.filter((r) => r.estado === 'En Ruta').length,
-        totalVehiculos: db.rutas.length,
-        entregasHoy: totalEntregasHoy,
-        ahorroEstimado: '-28%',
-        puntualidad: `${puntualidad}%`,
+      kpis: {
+        totalEnvios: envios.length,
+        enTransito: envios.filter((e) => e.estado === 'en_transito').length,
+        entregados: envios.filter((e) => e.estado === 'entregado').length,
+        pendientes: envios.filter((e) => e.estado === 'pendiente').length,
+        vehiculosDisponibles,
+        totalVehiculos: db.vehiculos.length,
+        alertasActivas: alertasIoT + alertasIA,
+        ahorroKmIA: '-22%',
       },
-      rutas: rutasFiltradas,
+      demanda: {
+        serie: [
+          ...serieMensual,
+          { mes: 'Jun (IA)', pedidos: proyeccionProximoMes, prediccion: true },
+        ],
+        pendiente: Number(pendiente.toFixed(2)),
+        r2Estimado: 0.78,
+      },
+      enviosRecientes: envios.slice(0, 5),
     });
   } catch (error) {
     return next(error);
   }
 });
 
-router.post('/rutas', requireAuth, async (req, res, next) => {
+// ==================== PEDIDOS / ENVÍOS Y PAQUETES ====================
+router.get('/envios', requireAuth, async (req, res, next) => {
   try {
-    const placa = cleanText(req.body?.placa, 12).toUpperCase();
-    const conductor = cleanText(req.body?.conductor, 80);
-    const zona = cleanText(req.body?.zona, 80);
-    const totalEntregas = Number.parseInt(req.body?.totalEntregas, 10);
+    const db = await readDb();
+    const estado = cleanText(req.query?.estado, 30);
+    const q = cleanText(req.query?.q, 80).toLowerCase();
+
+    const todos = enrichEnvios(db);
+    const filtrados = todos.filter((env) => {
+      const okEstado = !estado || estado === 'todos' || env.estado === estado;
+      const okTexto =
+        !q ||
+        env.codigo_envio.toLowerCase().includes(q) ||
+        env.clienteNombre.toLowerCase().includes(q) ||
+        env.rutaNombre.toLowerCase().includes(q) ||
+        env.vehiculoPlaca.toLowerCase().includes(q);
+      return okEstado && okTexto;
+    });
+
+    return res.json({
+      ok: true,
+      envios: filtrados,
+      catalogos: {
+        vehiculos: db.vehiculos,
+        rutas: db.rutas,
+        categorias: db.categorias,
+        clientes: db.usuarios.filter((u) => u.id_rol === 4).map((u) => serializeUser(db, u)),
+      },
+    });
+  } catch (error) {
+    return next(error);
+  }
+});
+
+router.post('/envios', requireAuth, async (req, res, next) => {
+  try {
+    const descripcionPaquete = cleanText(req.body?.descripcionPaquete, 200);
+    const pesoKg = Number.parseFloat(req.body?.pesoKg);
+    const idCategoria = Number.parseInt(req.body?.idCategoria, 10) || 1;
+    const idRuta = Number.parseInt(req.body?.idRuta, 10) || 1;
+    const idVehiculo = req.body?.idVehiculo ? Number.parseInt(req.body.idVehiculo, 10) : null;
+    const observaciones = cleanText(req.body?.observaciones, 250);
 
     const fields = {};
-    if (!PLATE_REGEX.test(placa)) {
-      fields.placa = 'Usa el formato colombiano ABC-123 (3 letras, guion, 3 números).';
+    if (descripcionPaquete.length < 3) {
+      fields.descripcionPaquete = 'Describe el contenido del paquete (mínimo 3 caracteres).';
     }
-    if (conductor.length < 3) fields.conductor = 'Ingresa el nombre del conductor.';
-    if (zona.length < 3) fields.zona = 'Especifica la ciudad y zona (ej. Bogotá - Centro).';
-    if (!Number.isInteger(totalEntregas) || totalEntregas < 1 || totalEntregas > 200) {
-      fields.totalEntregas = 'Ingresa una cantidad entre 1 y 200 entregas.';
+    if (!Number.isFinite(pesoKg) || pesoKg <= 0 || pesoKg > 5000) {
+      fields.pesoKg = 'Ingresa un peso válido en kg (0.1 a 5000).';
     }
 
     if (Object.keys(fields).length > 0) {
-      return res.status(400).json({
-        ok: false,
-        error: 'Revisa los datos del nuevo despacho.',
-        fields,
-      });
+      return res.status(400).json({ ok: false, error: 'Revisa los datos del nuevo envío.', fields });
     }
 
-    const nuevaRuta = await updateDb((db) => {
-      const ruta = {
-        id: (db.rutas.at(-1)?.id || 0) + 1,
-        placa,
-        conductor,
-        zona,
-        entregados: 0,
-        totalEntregas,
-        estado: 'En Ruta',
-        actualizadoEn: new Date().toISOString(),
+    const creado = await updateDb((db) => {
+      const nextEnvioId = (db.envios.at(-1)?.id_envio || 0) + 1;
+      const codigoEnvio = `FLX-2026${String(nextEnvioId).padStart(4, '0')}`;
+      const nowStr = new Date().toISOString().slice(0, 19).replace('T', ' ');
+      const estDate = new Date(Date.now() + 1000 * 60 * 60 * 24).toISOString().slice(0, 19).replace('T', ' ');
+
+      const nuevoEnvio = {
+        id_envio: nextEnvioId,
+        codigo_envio: codigoEnvio,
+        fecha_envio: nowStr,
+        fecha_entrega_est: estDate,
+        fecha_entrega_real: null,
+        estado: idVehiculo ? 'en_transito' : 'pendiente',
+        observaciones: observaciones || 'Registrado desde Web-App FLUX',
+        id_cliente: req.user.id_rol === 4 ? req.user.id_usuario : 7,
+        id_vehiculo: idVehiculo,
+        id_ruta: idRuta,
+        id_coordinador: req.user.id_rol <= 2 ? req.user.id_usuario : 2,
       };
-      db.rutas.unshift(ruta);
-      return ruta;
+      db.envios.unshift(nuevoEnvio);
+
+      const nuevoPaquete = {
+        id_paquete: (db.paquetes.at(-1)?.id_paquete || 0) + 1,
+        descripcion: descripcionPaquete,
+        peso_kg: pesoKg,
+        volumen_m3: Number((pesoKg * 0.015).toFixed(4)),
+        estado: idVehiculo ? 'en_transito' : 'preparacion',
+        id_envio: nextEnvioId,
+        id_sensor: idVehiculo ? 1 : null,
+        id_categoria: idCategoria,
+      };
+      db.paquetes.push(nuevoPaquete);
+
+      const ruta = db.rutas.find((r) => r.id_ruta === idRuta);
+      const ciudadOrigen = db.ciudades.find((c) => c.id_ciudad === ruta?.id_ciudad_origen) || db.ciudades[0];
+      db.seguimiento.push({
+        id_seguimiento: (db.seguimiento.at(-1)?.id_seguimiento || 0) + 1,
+        fecha_hora: nowStr,
+        latitud: ciudadOrigen.lat,
+        longitud: ciudadOrigen.lng,
+        velocidad_kmh: 0,
+        descripcion_evento: `Orden creada en ${ciudadOrigen.nombre_ciudad}`,
+        tipo_evento: 'recogida',
+        id_envio: nextEnvioId,
+        id_vehiculo: idVehiculo,
+      });
+
+      return nuevoEnvio;
     });
 
     return res.status(201).json({
       ok: true,
-      message: `Despacho ${nuevaRuta.placa} asignado a ${nuevaRuta.conductor}.`,
-      ruta: nuevaRuta,
+      message: `Envío ${creado.codigo_envio} creado exitosamente.`,
+      envio: creado,
     });
   } catch (error) {
     return next(error);
   }
 });
 
-router.patch('/rutas/:id', requireAuth, async (req, res, next) => {
+router.patch('/envios/:id/estado', requireAuth, async (req, res, next) => {
   try {
-    const rutaId = Number.parseInt(req.params.id, 10);
-    if (!Number.isInteger(rutaId)) {
-      return res.status(400).json({ ok: false, error: 'Identificador de ruta inválido.' });
+    const idEnvio = Number.parseInt(req.params.id, 10);
+    const nuevoEstado = cleanText(req.body?.estado, 30);
+    const estadosValidos = new Set(['pendiente', 'en_transito', 'entregado']);
+
+    if (!Number.isInteger(idEnvio) || !estadosValidos.has(nuevoEstado)) {
+      return res.status(400).json({ ok: false, error: 'Datos inválidos para actualizar estado.' });
     }
 
     const updated = await updateDb((db) => {
-      const ruta = db.rutas.find((r) => r.id === rutaId);
-      if (!ruta) return null;
-
-      if (ruta.entregados < ruta.totalEntregas) {
-        ruta.entregados = Math.min(ruta.totalEntregas, ruta.entregados + 2);
+      const envio = db.envios.find((e) => e.id_envio === idEnvio);
+      if (!envio) return null;
+      const nowStr = new Date().toISOString().slice(0, 19).replace('T', ' ');
+      envio.estado = nuevoEstado;
+      if (nuevoEstado === 'entregado') {
+        envio.fecha_entrega_real = nowStr;
       }
-      ruta.estado = ruta.entregados >= ruta.totalEntregas ? 'Completado' : 'En Ruta';
-      ruta.actualizadoEn = new Date().toISOString();
-      return ruta;
+      if (!envio.id_vehiculo && nuevoEstado === 'en_transito') {
+        envio.id_vehiculo = 5;
+      }
+
+      db.paquetes
+        .filter((p) => p.id_envio === idEnvio)
+        .forEach((p) => {
+          p.estado = nuevoEstado === 'pendiente' ? 'preparacion' : nuevoEstado;
+        });
+
+      const ruta = db.rutas.find((r) => r.id_ruta === envio.id_ruta);
+      const ciudadDestino = db.ciudades.find((c) => c.id_ciudad === ruta?.id_ciudad_destino) || db.ciudades[0];
+      db.seguimiento.push({
+        id_seguimiento: (db.seguimiento.at(-1)?.id_seguimiento || 0) + 1,
+        fecha_hora: nowStr,
+        latitud: ciudadDestino.lat,
+        longitud: ciudadDestino.lng,
+        velocidad_kmh: nuevoEstado === 'entregado' ? 0 : 62.5,
+        descripcion_evento:
+          nuevoEstado === 'entregado'
+            ? `Entrega confirmada en ${ciudadDestino.nombre_ciudad}`
+            : `Despacho en tránsito hacia ${ciudadDestino.nombre_ciudad}`,
+        tipo_evento: nuevoEstado === 'entregado' ? 'entrega' : 'posicion',
+        id_envio: idEnvio,
+        id_vehiculo: envio.id_vehiculo,
+      });
+
+      return envio;
     });
 
     if (!updated) {
-      return res.status(404).json({ ok: false, error: 'Ruta no encontrada.' });
+      return res.status(404).json({ ok: false, error: 'Envío no encontrado.' });
     }
 
-    return res.json({ ok: true, ruta: updated });
+    return res.json({ ok: true, envio: updated });
+  } catch (error) {
+    return next(error);
+  }
+});
+
+// ==================== RUTAS, TELEMETRÍA & OPTIMIZADOR IA ====================
+router.get('/rutas', requireAuth, async (_req, res, next) => {
+  try {
+    const db = await readDb();
+    const rutasCompletas = db.rutas.map((r) => {
+      const origen = db.ciudades.find((c) => c.id_ciudad === r.id_ciudad_origen);
+      const destino = db.ciudades.find((c) => c.id_ciudad === r.id_ciudad_destino);
+      return {
+        ...r,
+        ciudadOrigen: origen?.nombre_ciudad || '',
+        ciudadDestino: destino?.nombre_ciudad || '',
+      };
+    });
+
+    return res.json({
+      ok: true,
+      ciudades: db.ciudades,
+      rutas: rutasCompletas,
+      seguimientos: db.seguimiento,
+    });
+  } catch (error) {
+    return next(error);
+  }
+});
+
+router.post('/rutas/optimizar', requireAuth, async (req, res, next) => {
+  try {
+    const paradasIds = Array.isArray(req.body?.paradas) ? req.body.paradas.map(Number) : [];
+    const db = await readDb();
+    const seleccionadas = paradasIds
+      .map((id) => db.ciudades.find((c) => c.id_ciudad === id))
+      .filter(Boolean);
+
+    if (seleccionadas.length < 3) {
+      return res.status(400).json({
+        ok: false,
+        error: 'Selecciona al menos 3 ciudades (origen + 2 paradas) para calcular la ruta óptima.',
+      });
+    }
+
+    // Distancia en el orden ingresado manualmente
+    let distanciaManual = 0;
+    for (let i = 0; i < seleccionadas.length - 1; i++) {
+      distanciaManual += haversineKm(
+        seleccionadas[i].lat,
+        seleccionadas[i].lng,
+        seleccionadas[i + 1].lat,
+        seleccionadas[i + 1].lng
+      );
+    }
+
+    // Algoritmo Vecino Más Cercano partiendo desde la primera ciudad
+    const pendientes = [...seleccionadas];
+    const ordenOptimo = [pendientes.shift()];
+    let distanciaOptima = 0;
+
+    while (pendientes.length > 0) {
+      const actual = ordenOptimo.at(-1);
+      let mejorIdx = 0;
+      let mejorDist = Infinity;
+
+      pendientes.forEach((cand, idx) => {
+        const d = haversineKm(actual.lat, actual.lng, cand.lat, cand.lng);
+        if (d < mejorDist) {
+          mejorDist = d;
+          mejorIdx = idx;
+        }
+      });
+
+      distanciaOptima += mejorDist;
+      ordenOptimo.push(pendientes.splice(mejorIdx, 1)[0]);
+    }
+
+    const ahorroKm = Math.max(0, distanciaManual - distanciaOptima);
+    const ahorroPct = distanciaManual > 0 ? Math.round((ahorroKm / distanciaManual) * 100) : 0;
+
+    return res.json({
+      ok: true,
+      ordenManual: seleccionadas,
+      ordenOptimo,
+      distanciaManualKm: Number(distanciaManual.toFixed(1)),
+      distanciaOptimaKm: Number(distanciaOptima.toFixed(1)),
+      ahorroKm: Number(ahorroKm.toFixed(1)),
+      ahorroPct,
+    });
+  } catch (error) {
+    return next(error);
+  }
+});
+
+// ==================== FLOTA, SENSORES IOT Y ALERTAS ====================
+router.get('/flota', requireAuth, async (_req, res, next) => {
+  try {
+    const db = await readDb();
+    const flota = db.vehiculos.map((v) => {
+      const conductor = db.usuarios.find((u) => u.id_usuario === v.id_conductor);
+      const sensores = db.sensores.filter((s) => s.id_vehiculo === v.id_vehiculo);
+      return {
+        ...v,
+        conductorNombre: conductor ? `${conductor.nombre} ${conductor.apellido}` : 'Sin conductor asignado',
+        sensores,
+      };
+    });
+
+    const alertas = [
+      ...db.seguimiento
+        .filter((s) => s.tipo_evento === 'alerta_ia')
+        .map((s) => ({
+          id: `seg-${s.id_seguimiento}`,
+          nivel: 'advertencia',
+          origen: 'Motor IA Tráfico',
+          titulo: s.descripcion_evento,
+          detalle: `Envío #${s.id_envio} · Velocidad ${s.velocidad_kmh} km/h (${s.latitud}, ${s.longitud})`,
+          fecha: s.fecha_hora,
+        })),
+      ...db.sensores
+        .filter((s) => s.estado === 'falla')
+        .map((s) => {
+          const veh = db.vehiculos.find((v) => v.id_vehiculo === s.id_vehiculo);
+          return {
+            id: `sen-${s.id_sensor}`,
+            nivel: 'critico',
+            origen: 'Telemetría IoT',
+            titulo: `Sensor ${s.codigo_sensor} reporta FALLA`,
+            detalle: `Vehículo ${veh?.placa || s.id_vehiculo} (${veh?.marca} ${veh?.modelo}) requiere revisión técnica.`,
+            fecha: s.fecha_install,
+          };
+        }),
+    ];
+
+    return res.json({ ok: true, flota, alertas });
+  } catch (error) {
+    return next(error);
+  }
+});
+
+// ==================== CHATBOT DE SOPORTE 24/7 ====================
+router.post('/chatbot', async (req, res, next) => {
+  try {
+    const pregunta = cleanText(req.body?.mensaje, 300);
+    if (!pregunta) {
+      return res.status(400).json({ ok: false, error: 'Escribe una pregunta para el asistente FLUX.' });
+    }
+
+    const db = await readDb();
+    const lower = pregunta.toLowerCase();
+    const codeMatch = pregunta.toUpperCase().match(/FLX-\d{6,}/);
+
+    if (codeMatch) {
+      const envio = enrichEnvios(db).find((e) => e.codigo_envio === codeMatch[0]);
+      if (!envio) {
+        return res.json({
+          ok: true,
+          respuesta: `No encontré la guía ${codeMatch[0]} en BD_FLUX. Prueba con FLX-20260001, FLX-20260002 o FLX-20260003.`,
+        });
+      }
+      const ultimoEvento = envio.eventos.at(-1);
+      return res.json({
+        ok: true,
+        respuesta: `Guía ${envio.codigo_envio} (${envio.rutaNombre}): estado actual "${envio.estado.replace('_', ' ')}", vehículo ${envio.vehiculoPlaca}. ${
+          ultimoEvento ? `Último reporte: ${ultimoEvento.descripcion_evento} (${ultimoEvento.fecha_hora}).` : 'Aún sin eventos GPS registrados.'
+        }`,
+      });
+    }
+
+    if (lower.includes('alerta') || lower.includes('falla') || lower.includes('sensor')) {
+      const fallas = db.sensores.filter((s) => s.estado === 'falla');
+      const alertasIA = db.seguimiento.filter((s) => s.tipo_evento === 'alerta_ia');
+      return res.json({
+        ok: true,
+        respuesta: `Hay ${fallas.length} sensor(es) en falla (${fallas.map((f) => f.codigo_sensor).join(', ')}) y ${alertasIA.length} alerta(s) de tráfico IA activa(s). Puedes verlas en el panel "Alertas e IoT".`,
+      });
+    }
+
+    if (lower.includes('precio') || lower.includes('plan') || lower.includes('costo')) {
+      return res.json({
+        ok: true,
+        respuesta:
+          'Según nuestro Plan de Negocio: Plan Básico $180.000 COP/vehículo/mes, Plan Profesional $260.000 COP/vehículo/mes e Implementación inicial $3.500.000 COP (10 % de descuento desde 21 vehículos).',
+      });
+    }
+
+    if (lower.includes('pendiente') || lower.includes('envio') || lower.includes('pedido')) {
+      const pend = db.envios.filter((e) => e.estado === 'pendiente').map((e) => e.codigo_envio);
+      const trans = db.envios.filter((e) => e.estado === 'en_transito').map((e) => e.codigo_envio);
+      return res.json({
+        ok: true,
+        respuesta: `Resumen actual: ${trans.length} envío(s) en tránsito (${trans.join(', ')}) y ${pend.length} pendiente(s) (${pend.join(', ')}). Escribe un código FLX-... para ver su ubicación exacta.`,
+      });
+    }
+
+    return res.json({
+      ok: true,
+      respuesta:
+        'Soy el asistente FLUX IA. Puedo consultar el estado de cualquier guía (ej. "FLX-20260002"), revisar "alertas", listar "envíos pendientes" o darte información de "planes".',
+    });
   } catch (error) {
     return next(error);
   }

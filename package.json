@@ -1,0 +1,35 @@
+{
+  "name": "flux-logistic",
+  "version": "1.0.0",
+  "description": "Plataforma de optimizacion logistica con IA para pymes en Colombia",
+  "main": "src/server/index.js",
+  "type": "module",
+  "scripts": {
+    "dev": "concurrently -k -n API,WEB -c cyan,magenta \"nodemon src/server/index.js\" \"vite\"",
+    "dev:server": "nodemon src/server/index.js",
+    "dev:client": "vite",
+    "build": "vite build",
+    "start": "node src/server/index.js"
+  },
+  "keywords": [
+    "logistica",
+    "rutas",
+    "ia",
+    "pymes",
+    "colombia"
+  ],
+  "author": "Jhoan Contreras",
+  "license": "ISC",
+  "dependencies": {
+    "express": "^5.2.1",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "react-router-dom": "^7.18.7"
+  },
+  "devDependencies": {
+    "@vitejs/plugin-react": "^6.3.1",
+    "concurrently": "^10.1.0",
+    "nodemon": "^3.1.14",
+    "vite": "^8.4.2"
+  }
+}

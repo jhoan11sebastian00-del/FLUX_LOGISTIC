@@ -1,0 +1,16 @@
+# Dependencias y build
+node_modules/
+dist/
+
+# Datos locales generados en ejecución
+src/server/data/db.json
+
+# Variables de entorno y logs
+.env
+.env.*
+*.log
+
+# Sistema y editores
+.DS_Store
+Thumbs.db
+.vscode/

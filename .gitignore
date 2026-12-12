@@ -3,7 +3,6 @@ node_modules/
 dist/
 
 # Fuentes y evidencias de proyecto (se conservan localmente, fuera de Git)
-/BD_FLUX.sql
 /*.pdf
 /*.xlsx
 

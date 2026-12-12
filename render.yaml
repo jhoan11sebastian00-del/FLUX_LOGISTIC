@@ -1,0 +1,23 @@
+services:
+  - type: web
+    name: flux-logistic
+    runtime: node
+    plan: free
+    buildCommand: npm ci && npm run build
+    startCommand: npm start
+    healthCheckPath: /api/health
+    envVars:
+      - key: DB_HOST
+        sync: false
+      - key: DB_PORT
+        value: "3306"
+      - key: DB_NAME
+        value: flux_logistic
+      - key: DB_USER
+        sync: false
+      - key: DB_PASSWORD
+        sync: false
+      - key: FLUX_SESSION_SECRET
+        generateValue: true
+      - key: NODE_ENV
+        value: production

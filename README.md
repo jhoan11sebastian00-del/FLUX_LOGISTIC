@@ -34,6 +34,26 @@ Plataforma web de optimización logística de última milla con enfoque para pym
    ```
    - Aplicación completa: `http://localhost:3000`
 
+## Despliegue en Render
+
+El archivo `render.yaml` configura el servicio web y el comando de ejecución.
+
+1. Crear una base de datos MySQL externa y obtener su host, puerto, nombre,
+   usuario y contraseña.
+2. Importar `BD_FLUX.sql` en la base externa. El script crea `flux_logistic`
+   si no existe.
+3. Crear el Web Service en Render desde este repositorio.
+4. Configurar estas variables de entorno en Render:
+   - `DB_HOST`
+   - `DB_PORT`
+   - `DB_NAME=flux_logistic`
+   - `DB_USER`
+   - `DB_PASSWORD`
+   - `FLUX_SESSION_SECRET` con una cadena aleatoria de al menos 32 caracteres
+   - `NODE_ENV=production`
+5. Render ejecutará `npm run build` y luego `npm start`.
+
+
 ## Páginas y paneles
 
 - `/` presenta la propuesta comercial y el flujo de última milla.

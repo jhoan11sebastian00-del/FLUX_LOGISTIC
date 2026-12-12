@@ -70,6 +70,8 @@ a la base falla, el servidor no inicia.
 La checklist de diseño adaptable, formularios, estados UX, SEO, activos y rendimiento,
 junto con los criterios de aceptación y el plan priorizado, está en
 [docs/WEB_DEVELOPMENT_CHECKLIST.md](./docs/WEB_DEVELOPMENT_CHECKLIST.md).
+La descripcion tecnica de construccion, decisiones y arquitectura esta en
+[docs/CONSTRUCCION_TECNICAS_ARQUITECTURA.md](./docs/CONSTRUCCION_TECNICAS_ARQUITECTURA.md).
 La validación local disponible es `npm run build` y `git diff --check`; el proyecto
 aún no declara un runner automatizado de pruebas.
 

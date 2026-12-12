@@ -1,7 +1,9 @@
+import 'dotenv/config';
 import express from 'express';
 import fs from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { initializeDatabase } from './data/database.js';
 import apiRouter from './routes/api.js';
 
 const app = express();
@@ -17,9 +19,7 @@ const VALID_SPA_ROUTES = new Set([
   '/contacto',
   '/login',
   '/registro',
-  '/menu',
-  '/prototipo',
-  '/arquitectura',
+  '/panel',
 ]);
 
 app.disable('x-powered-by');
@@ -79,6 +79,12 @@ app.use((err, _req, res, _next) => {
   });
 });
 
-app.listen(PORT, () => {
-  console.log(`Servidor FLUX Logistic corriendo en http://localhost:${PORT}`);
-});
+try {
+  await initializeDatabase();
+  app.listen(PORT, () => {
+    console.log(`Servidor FLUX Logistic conectado a MySQL en http://localhost:${PORT}`);
+  });
+} catch (error) {
+  console.error(`[FLUX Startup] No se pudo iniciar: ${error.message}`);
+  process.exitCode = 1;
+}

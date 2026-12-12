@@ -85,23 +85,13 @@ export default function Navbar() {
                 Contacto
               </NavLink>
             </li>
-            <li>
-              <NavLink to="/prototipo" className={({ isActive }) => `nav-item-link ${isActive ? 'is-active' : ''}`}>
-                Consola
-              </NavLink>
-            </li>
-            <li>
-              <NavLink to="/arquitectura" className={({ isActive }) => `nav-item-link ${isActive ? 'is-active' : ''}`}>
-                Arquitectura
-              </NavLink>
-            </li>
           </ul>
 
           <div className="nav-actions">
             {user ? (
               <>
-                <Link className="btn btn-sm btn-outline" to="/menu">
-                  Panel Pyme
+                <Link className="btn btn-sm btn-outline" to="/panel">
+                  Mi Panel
                 </Link>
                 <button type="button" className="btn btn-sm btn-danger-outline" onClick={handleLogout}>
                   Salir

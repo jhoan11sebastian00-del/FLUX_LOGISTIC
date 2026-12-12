@@ -132,8 +132,8 @@ export default function HomePage() {
               Plataforma de optimización logística para empresas de transporte y mensajería en Colombia. Reduce costos de gasolina, planifica rutas inteligentes y ofrece rastreo en tiempo real.
             </p>
             <div className="hero-actions">
-              <Link to="/prototipo" className="btn btn-primary">
-                Abrir consola <ArrowRightIcon />
+              <Link to="/login" className="btn btn-primary">
+                Ingresar al panel <ArrowRightIcon />
               </Link>
               <a href="#planes" className="btn btn-ghost">
                 Ver Planes

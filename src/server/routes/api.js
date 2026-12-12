@@ -1,15 +1,16 @@
 import crypto from 'node:crypto';
 import { Router } from 'express';
-import { hashPassword, readDb, updateDb, verifyPassword } from '../data/store.js';
+import { findUserById, readDb, updateDb } from '../data/store.js';
+import { hashPassword, verifyPassword } from '../data/password.js';
 
 const router = Router();
 
 const SESSION_COOKIE = 'flux_session';
-const SESSION_SECRET = process.env.FLUX_SESSION_SECRET || 'flux-adso-sena-2026-dev-secret';
+const SESSION_SECRET = process.env.FLUX_SESSION_SECRET;
 const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
 const PHONE_REGEX = /^\d{7,15}$/;
 const VEHICULOS_VALIDOS = new Set(['1-3', '4-10', '11+']);
-const ROLES_REGISTRO = new Set(['coordinador', 'conductor']);
+const ROLES_REGISTRO = new Set(['cliente', 'coordinador', 'conductor']);
 
 function cleanText(value, maxLen = 200) {
   if (typeof value !== 'string') return '';
@@ -18,6 +19,12 @@ function cleanText(value, maxLen = 200) {
 
 function exceedsMaxLength(value, maxLength) {
   return typeof value === 'string' && value.trim().length > maxLength;
+}
+
+function positiveId(value, defaultValue = null) {
+  if (value === undefined || value === null || value === '') return defaultValue;
+  const parsed = Number(value);
+  return Number.isInteger(parsed) && parsed > 0 ? parsed : NaN;
 }
 
 function getRolInfo(db, idRol) {
@@ -81,12 +88,13 @@ function setSessionCookie(res, token) {
   res.cookie(SESSION_COOKIE, token, {
     httpOnly: true,
     sameSite: 'lax',
+    secure: process.env.NODE_ENV === 'production',
     path: '/',
     maxAge: 1000 * 60 * 60 * 12,
   });
 }
 
-function requireAuth(req, res, next) {
+async function requireAuth(req, res, next) {
   const session = verifySession(req);
   if (!session) {
     return res.status(401).json({
@@ -94,8 +102,56 @@ function requireAuth(req, res, next) {
       error: 'Tu sesión expiró o no has iniciado sesión. Ingresa para continuar.',
     });
   }
-  req.user = session;
-  return next();
+
+  try {
+    const user = await findUserById(session.id_usuario);
+    if (!user || !user.activo) {
+      res.clearCookie(SESSION_COOKIE, { path: '/' });
+      return res.status(401).json({
+        ok: false,
+        error: 'La cuenta ya no está activa. Inicia sesión con una cuenta habilitada.',
+      });
+    }
+
+    req.user = serializeUser(
+      { roles: [{ id_rol: user.id_rol, nombre_rol: user.nombre_rol }] },
+      user
+    );
+    return next();
+  } catch (error) {
+    return next(error);
+  }
+}
+
+function requireRoles(...roles) {
+  return (req, res, next) => {
+    if (!roles.includes(req.user?.rol)) {
+      return res.status(403).json({
+        ok: false,
+        error: 'Tu rol no tiene permiso para realizar esta operación.',
+      });
+    }
+    return next();
+  };
+}
+
+function getVisibleEnvios(db, user) {
+  if (user.id_rol === 1) return db.envios;
+  if (user.id_rol === 2) {
+    return db.envios.filter((envio) => envio.id_coordinador === user.id_usuario);
+  }
+  if (user.id_rol === 3) {
+    const assignedVehicles = new Set(
+      db.vehiculos
+        .filter((vehicle) => vehicle.id_conductor === user.id_usuario)
+        .map((vehicle) => vehicle.id_vehiculo)
+    );
+    return db.envios.filter((envio) => assignedVehicles.has(envio.id_vehiculo));
+  }
+  if (user.id_rol === 4) {
+    return db.envios.filter((envio) => envio.id_cliente === user.id_usuario);
+  }
+  return [];
 }
 
 /**
@@ -149,17 +205,20 @@ router.get('/health', (_req, res) => {
 });
 
 // ==================== RASTREO PÚBLICO DE GUÍA ====================
-router.get('/tracking/:codigo', async (req, res, next) => {
+router.get('/tracking/:codigo', requireAuth, async (req, res, next) => {
   try {
     const codigo = cleanText(req.params.codigo, 30).toUpperCase();
     const db = await readDb();
-    const enriquecidos = enrichEnvios(db);
+    const enriquecidos = enrichEnvios({
+      ...db,
+      envios: getVisibleEnvios(db, req.user),
+    });
     const envio = enriquecidos.find((e) => e.codigo_envio.toUpperCase() === codigo);
 
     if (!envio) {
       return res.status(404).json({
         ok: false,
-        error: `No encontramos ningún envío con el código "${codigo}". Prueba con FLX-20260001, FLX-20260002 o FLX-20260003.`,
+        error: 'No encontramos esa guía entre los envíos disponibles para tu cuenta.',
       });
     }
 
@@ -232,12 +291,26 @@ router.post('/contacto', async (req, res, next) => {
 });
 
 // ==================== AUTENTICACIÓN (CON ROLES BD_FLUX) ====================
-router.get('/auth/me', (req, res) => {
+router.get('/auth/me', async (req, res, next) => {
   const session = verifySession(req);
   if (!session) {
     return res.status(200).json({ ok: true, authenticated: false, user: null });
   }
-  return res.json({ ok: true, authenticated: true, user: session });
+  try {
+    const user = await findUserById(session.id_usuario);
+    if (!user || !user.activo) {
+      res.clearCookie(SESSION_COOKIE, { path: '/' });
+      return res.status(200).json({ ok: true, authenticated: false, user: null });
+    }
+
+    const userPayload = serializeUser(
+      { roles: [{ id_rol: user.id_rol, nombre_rol: user.nombre_rol }] },
+      user
+    );
+    return res.json({ ok: true, authenticated: true, user: userPayload });
+  } catch (error) {
+    return next(error);
+  }
 });
 
 router.post('/auth/login', async (req, res, next) => {
@@ -262,10 +335,10 @@ router.post('/auth/login', async (req, res, next) => {
       (u) => u.usuario.toLowerCase() === usuarioInput || u.correo.toLowerCase() === usuarioInput
     );
 
-    if (!encontrado || !verifyPassword(contrasena, encontrado.contrasenaHash)) {
+    if (!encontrado || !encontrado.activo || !verifyPassword(contrasena, encontrado.contrasenaHash)) {
       return res.status(401).json({
         ok: false,
-        error: 'Correo o contraseña incorrectos. Prueba con jhoan@flux.co (o admin) y clave 1234.',
+        error: 'Correo, contraseña o estado de la cuenta no permiten iniciar sesión.',
       });
     }
 
@@ -328,9 +401,10 @@ router.post('/auth/registro', async (req, res, next) => {
       if (db.usuarios.some((u) => u.correo.toLowerCase() === email)) {
         return null;
       }
-      const rolObj =
-        db.roles.find((r) => r.nombre_rol === rolSolicitado) ||
-        db.roles.find((r) => r.nombre_rol === 'coordinador');
+      const rolObj = db.roles.find((r) => r.nombre_rol === rolSolicitado);
+      if (!rolObj) {
+        throw new Error(`El rol "${rolSolicitado}" no está configurado en la base de datos.`);
+      }
 
       const nuevo = {
         id_usuario: (db.usuarios.at(-1)?.id_usuario || 0) + 1,
@@ -344,7 +418,7 @@ router.post('/auth/registro', async (req, res, next) => {
         contrasenaHash: hashPassword(contrasena),
         aceptaTratamiento: true,
         consentimientoFecha: new Date().toISOString(),
-        id_rol: rolObj?.id_rol || 2,
+        id_rol: rolObj.id_rol,
         activo: 1,
       };
       db.usuarios.push(nuevo);
@@ -374,33 +448,34 @@ router.post('/auth/logout', (_req, res) => {
 });
 
 // ==================== DASHBOARD & PREDICCIÓN IA (INICIO) ====================
-router.get('/dashboard', requireAuth, async (_req, res, next) => {
+router.get('/usuarios', requireAuth, requireRoles('administrador'), async (_req, res, next) => {
   try {
     const db = await readDb();
-    const envios = enrichEnvios(db);
+    const usuarios = db.usuarios.map((user) => {
+      const { contrasenaHash, contrasena_hash, ...safeUser } = user;
+      return serializeUser(db, safeUser);
+    });
+    return res.json({ ok: true, usuarios });
+  } catch (error) {
+    return next(error);
+  }
+});
 
-    const alertasIoT = db.sensores.filter((s) => s.estado === 'falla').length;
-    const alertasIA = db.seguimiento.filter((s) => s.tipo_evento === 'alerta_ia').length;
-    const vehiculosDisponibles = db.vehiculos.filter((v) => v.estado === 'disponible').length;
+router.get('/dashboard', requireAuth, async (req, res, next) => {
+  try {
+    const db = await readDb();
+    const visible = getVisibleEnvios(db, req.user);
+    const envios = enrichEnvios({ ...db, envios: visible });
+    const visibleVehicleIds = req.user.id_rol === 3
+      ? new Set(db.vehiculos
+        .filter((vehicle) => vehicle.id_conductor === req.user.id_usuario)
+        .map((vehicle) => vehicle.id_vehiculo))
+      : null;
+    const vehicles = visibleVehicleIds
+      ? db.vehiculos.filter((vehicle) => visibleVehicleIds.has(vehicle.id_vehiculo))
+      : db.vehiculos;
 
-    // Serie histórica de demanda mensual (simulada + envíos actuales) y regresión lineal simple (JS)
-    const serieMensual = [
-      { mes: 'Ene', pedidos: 42 },
-      { mes: 'Feb', pedidos: 48 },
-      { mes: 'Mar', pedidos: 55 },
-      { mes: 'Abr', pedidos: 61 },
-      { mes: 'May', pedidos: 64 + db.envios.length },
-    ];
-
-    const n = serieMensual.length;
-    const sumX = serieMensual.reduce((acc, _, i) => acc + (i + 1), 0);
-    const sumY = serieMensual.reduce((acc, item) => acc + item.pedidos, 0);
-    const sumXY = serieMensual.reduce((acc, item, i) => acc + (i + 1) * item.pedidos, 0);
-    const sumX2 = serieMensual.reduce((acc, _, i) => acc + (i + 1) ** 2, 0);
-    const pendiente = (n * sumXY - sumX * sumY) / (n * sumX2 - sumX ** 2);
-    const intercepto = (sumY - pendiente * sumX) / n;
-
-    const proyeccionProximoMes = Math.round(pendiente * (n + 1) + intercepto);
+    const vehiculosDisponibles = vehicles.filter((v) => v.estado === 'disponible').length;
 
     return res.json({
       ok: true,
@@ -410,17 +485,7 @@ router.get('/dashboard', requireAuth, async (_req, res, next) => {
         entregados: envios.filter((e) => e.estado === 'entregado').length,
         pendientes: envios.filter((e) => e.estado === 'pendiente').length,
         vehiculosDisponibles,
-        totalVehiculos: db.vehiculos.length,
-        alertasActivas: alertasIoT + alertasIA,
-        ahorroKmIA: '-22%',
-      },
-      demanda: {
-        serie: [
-          ...serieMensual,
-          { mes: 'Jun (IA)', pedidos: proyeccionProximoMes, prediccion: true },
-        ],
-        pendiente: Number(pendiente.toFixed(2)),
-        r2Estimado: 0.78,
+        totalVehiculos: vehicles.length,
       },
       enviosRecientes: envios.slice(0, 5),
     });
@@ -436,7 +501,7 @@ router.get('/envios', requireAuth, async (req, res, next) => {
     const estado = cleanText(req.query?.estado, 30);
     const q = cleanText(req.query?.q, 80).toLowerCase();
 
-    const todos = enrichEnvios(db);
+    const todos = enrichEnvios({ ...db, envios: getVisibleEnvios(db, req.user) });
     const filtrados = todos.filter((env) => {
       const okEstado = !estado || estado === 'todos' || env.estado === estado;
       const okTexto =
@@ -452,10 +517,12 @@ router.get('/envios', requireAuth, async (req, res, next) => {
       ok: true,
       envios: filtrados,
       catalogos: {
-        vehiculos: db.vehiculos,
+        vehiculos: [1, 2].includes(req.user.id_rol) ? db.vehiculos : [],
         rutas: db.rutas,
         categorias: db.categorias,
-        clientes: db.usuarios.filter((u) => u.id_rol === 4).map((u) => serializeUser(db, u)),
+        clientes: [1, 2].includes(req.user.id_rol)
+          ? db.usuarios.filter((u) => u.id_rol === 4).map((u) => serializeUser(db, u))
+          : [],
       },
     });
   } catch (error) {
@@ -463,32 +530,69 @@ router.get('/envios', requireAuth, async (req, res, next) => {
   }
 });
 
-router.post('/envios', requireAuth, async (req, res, next) => {
+router.post('/envios', requireAuth, requireRoles('administrador', 'coordinador', 'cliente'), async (req, res, next) => {
   try {
     const descripcionPaquete = cleanText(req.body?.descripcionPaquete, 200);
     const pesoKg = Number.parseFloat(req.body?.pesoKg);
-    const idCategoria = Number.parseInt(req.body?.idCategoria, 10) || 1;
-    const idRuta = Number.parseInt(req.body?.idRuta, 10) || 1;
-    const idVehiculo = req.body?.idVehiculo ? Number.parseInt(req.body.idVehiculo, 10) : null;
+    const idCategoria = positiveId(req.body?.idCategoria, 1);
+    const idRuta = positiveId(req.body?.idRuta, 1);
+    const idVehiculo = positiveId(req.body?.idVehiculo);
+    const idCliente = req.user.id_rol === 4
+      ? req.user.id_usuario
+      : positiveId(req.body?.idCliente, 7);
     const observaciones = cleanText(req.body?.observaciones, 250);
 
     const fields = {};
-    if (descripcionPaquete.length < 3) {
+    if (descripcionPaquete.length < 3 || exceedsMaxLength(req.body?.descripcionPaquete, 200)) {
       fields.descripcionPaquete = 'Describe el contenido del paquete (mínimo 3 caracteres).';
     }
     if (!Number.isFinite(pesoKg) || pesoKg <= 0 || pesoKg > 5000) {
       fields.pesoKg = 'Ingresa un peso válido en kg (0.1 a 5000).';
+    }
+    if (!Number.isInteger(idCategoria)) fields.idCategoria = 'Selecciona una categoría válida.';
+    if (!Number.isInteger(idRuta)) fields.idRuta = 'Selecciona una ruta válida.';
+    if (!Number.isInteger(idVehiculo) && idVehiculo !== null) {
+      fields.idVehiculo = 'Selecciona un vehículo válido.';
+    }
+    if (!Number.isInteger(idCliente)) fields.idCliente = 'Selecciona un cliente válido.';
+    if (exceedsMaxLength(req.body?.observaciones, 250)) {
+      fields.observaciones = 'Las observaciones no pueden superar 250 caracteres.';
+    }
+    if (req.user.id_rol === 4 && req.body?.idVehiculo) {
+      fields.idVehiculo = 'Los clientes no pueden asignar vehículos.';
     }
 
     if (Object.keys(fields).length > 0) {
       return res.status(400).json({ ok: false, error: 'Revisa los datos del nuevo envío.', fields });
     }
 
+    const db = await readDb();
+    if (!db.categorias.some((category) => category.id_categoria === idCategoria)) {
+      fields.idCategoria = 'La categoría seleccionada no existe.';
+    }
+    if (!db.rutas.some((route) => route.id_ruta === idRuta)) {
+      fields.idRuta = 'La ruta seleccionada no existe.';
+    }
+    if (idVehiculo !== null && !db.vehiculos.some(
+      (vehicle) => vehicle.id_vehiculo === idVehiculo && vehicle.estado === 'disponible'
+    )) {
+      fields.idVehiculo = 'El vehículo no existe o no está disponible.';
+    }
+    if (!db.usuarios.some((user) => user.id_usuario === idCliente && user.id_rol === 4)) {
+      fields.idCliente = 'El cliente seleccionado no existe.';
+    }
+    if (Object.keys(fields).length > 0) {
+      return res.status(400).json({ ok: false, error: 'Revisa los datos del nuevo envío.', fields });
+    }
+
     const creado = await updateDb((db) => {
       const nextEnvioId = (db.envios.at(-1)?.id_envio || 0) + 1;
-      const codigoEnvio = `FLX-2026${String(nextEnvioId).padStart(4, '0')}`;
+      const codigoEnvio = `FLX-${new Date().getFullYear()}${String(nextEnvioId).padStart(4, '0')}`;
       const nowStr = new Date().toISOString().slice(0, 19).replace('T', ' ');
       const estDate = new Date(Date.now() + 1000 * 60 * 60 * 24).toISOString().slice(0, 19).replace('T', ' ');
+      const sensor = db.sensores.find(
+        (item) => item.id_vehiculo === idVehiculo && item.tipo === 'gps' && item.estado === 'activo'
+      );
 
       const nuevoEnvio = {
         id_envio: nextEnvioId,
@@ -498,10 +602,10 @@ router.post('/envios', requireAuth, async (req, res, next) => {
         fecha_entrega_real: null,
         estado: idVehiculo ? 'en_transito' : 'pendiente',
         observaciones: observaciones || 'Registrado desde Web-App FLUX',
-        id_cliente: req.user.id_rol === 4 ? req.user.id_usuario : 7,
+        id_cliente: idCliente,
         id_vehiculo: idVehiculo,
         id_ruta: idRuta,
-        id_coordinador: req.user.id_rol <= 2 ? req.user.id_usuario : 2,
+        id_coordinador: req.user.id_rol === 2 ? req.user.id_usuario : null,
       };
       db.envios.unshift(nuevoEnvio);
 
@@ -512,7 +616,7 @@ router.post('/envios', requireAuth, async (req, res, next) => {
         volumen_m3: Number((pesoKg * 0.015).toFixed(4)),
         estado: idVehiculo ? 'en_transito' : 'preparacion',
         id_envio: nextEnvioId,
-        id_sensor: idVehiculo ? 1 : null,
+        id_sensor: sensor?.id_sensor || null,
         id_categoria: idCategoria,
       };
       db.paquetes.push(nuevoPaquete);
@@ -544,7 +648,11 @@ router.post('/envios', requireAuth, async (req, res, next) => {
   }
 });
 
-router.patch('/envios/:id/estado', requireAuth, async (req, res, next) => {
+router.patch(
+  '/envios/:id/estado',
+  requireAuth,
+  requireRoles('administrador', 'coordinador', 'conductor'),
+  async (req, res, next) => {
   try {
     const idEnvio = Number.parseInt(req.params.id, 10);
     const nuevoEstado = cleanText(req.body?.estado, 30);
@@ -554,6 +662,39 @@ router.patch('/envios/:id/estado', requireAuth, async (req, res, next) => {
       return res.status(400).json({ ok: false, error: 'Datos inválidos para actualizar estado.' });
     }
 
+    const currentDb = await readDb();
+    const currentEnvio = currentDb.envios.find((envio) => envio.id_envio === idEnvio);
+    if (!currentEnvio) {
+      return res.status(404).json({ ok: false, error: 'Envío no encontrado.' });
+    }
+
+    if (
+      req.user.id_rol === 2 &&
+      currentEnvio.id_coordinador !== req.user.id_usuario
+    ) {
+      return res.status(403).json({ ok: false, error: 'No puedes modificar envíos de otro coordinador.' });
+    }
+    if (req.user.id_rol === 3) {
+      const vehicle = currentDb.vehiculos.find(
+        (item) => item.id_vehiculo === currentEnvio.id_vehiculo
+      );
+      if (!vehicle || vehicle.id_conductor !== req.user.id_usuario) {
+        return res.status(403).json({ ok: false, error: 'Este envío no está asignado a tu flota.' });
+      }
+    }
+
+    const nextStates = {
+      pendiente: 'en_transito',
+      en_transito: 'entregado',
+      entregado: null,
+    };
+    if (nextStates[currentEnvio.estado] !== nuevoEstado) {
+      return res.status(409).json({
+        ok: false,
+        error: `No se puede cambiar el envío de "${currentEnvio.estado}" a "${nuevoEstado}".`,
+      });
+    }
+
     const updated = await updateDb((db) => {
       const envio = db.envios.find((e) => e.id_envio === idEnvio);
       if (!envio) return null;
@@ -561,9 +702,6 @@ router.patch('/envios/:id/estado', requireAuth, async (req, res, next) => {
       envio.estado = nuevoEstado;
       if (nuevoEstado === 'entregado') {
         envio.fecha_entrega_real = nowStr;
-      }
-      if (!envio.id_vehiculo && nuevoEstado === 'en_transito') {
-        envio.id_vehiculo = 5;
       }
 
       db.paquetes
@@ -603,10 +741,16 @@ router.patch('/envios/:id/estado', requireAuth, async (req, res, next) => {
 });
 
 // ==================== RUTAS, TELEMETRÍA & OPTIMIZADOR IA ====================
-router.get('/rutas', requireAuth, async (_req, res, next) => {
+router.get('/rutas', requireAuth, requireRoles('administrador', 'coordinador', 'conductor'), async (req, res, next) => {
   try {
     const db = await readDb();
-    const rutasCompletas = db.rutas.map((r) => {
+    const visibleEnvios = getVisibleEnvios(db, req.user);
+    const visibleEnvioIds = new Set(visibleEnvios.map((envio) => envio.id_envio));
+    const visibleRouteIds = new Set(visibleEnvios.map((envio) => envio.id_ruta));
+    const routes = req.user.id_rol === 3
+      ? db.rutas.filter((route) => visibleRouteIds.has(route.id_ruta))
+      : db.rutas;
+    const rutasCompletas = routes.map((r) => {
       const origen = db.ciudades.find((c) => c.id_ciudad === r.id_ciudad_origen);
       const destino = db.ciudades.find((c) => c.id_ciudad === r.id_ciudad_destino);
       return {
@@ -620,14 +764,18 @@ router.get('/rutas', requireAuth, async (_req, res, next) => {
       ok: true,
       ciudades: db.ciudades,
       rutas: rutasCompletas,
-      seguimientos: db.seguimiento,
+      seguimientos: db.seguimiento.filter((event) => visibleEnvioIds.has(event.id_envio)),
     });
   } catch (error) {
     return next(error);
   }
 });
 
-router.post('/rutas/optimizar', requireAuth, async (req, res, next) => {
+router.post(
+  '/rutas/optimizar',
+  requireAuth,
+  requireRoles('administrador', 'coordinador'),
+  async (req, res, next) => {
   try {
     const paradasIds = Array.isArray(req.body?.paradas) ? req.body.paradas.map(Number) : [];
     const db = await readDb();
@@ -693,7 +841,7 @@ router.post('/rutas/optimizar', requireAuth, async (req, res, next) => {
 });
 
 // ==================== FLOTA, SENSORES IOT Y ALERTAS ====================
-router.get('/flota', requireAuth, async (_req, res, next) => {
+router.get('/flota', requireAuth, requireRoles('administrador', 'coordinador'), async (_req, res, next) => {
   try {
     const db = await readDb();
     const flota = db.vehiculos.map((v) => {
@@ -739,7 +887,7 @@ router.get('/flota', requireAuth, async (_req, res, next) => {
 });
 
 // ==================== CHATBOT DE SOPORTE 24/7 ====================
-router.post('/chatbot', async (req, res, next) => {
+router.post('/chatbot', requireAuth, async (req, res, next) => {
   try {
     const pregunta = cleanText(req.body?.mensaje, 300);
     if (!pregunta) {
@@ -747,15 +895,17 @@ router.post('/chatbot', async (req, res, next) => {
     }
 
     const db = await readDb();
+    const visibleEnvios = getVisibleEnvios(db, req.user);
     const lower = pregunta.toLowerCase();
     const codeMatch = pregunta.toUpperCase().match(/FLX-\d{6,}/);
 
     if (codeMatch) {
-      const envio = enrichEnvios(db).find((e) => e.codigo_envio === codeMatch[0]);
+      const envio = enrichEnvios({ ...db, envios: visibleEnvios })
+        .find((e) => e.codigo_envio === codeMatch[0]);
       if (!envio) {
         return res.json({
           ok: true,
-          respuesta: `No encontré la guía ${codeMatch[0]} en BD_FLUX. Prueba con FLX-20260001, FLX-20260002 o FLX-20260003.`,
+          respuesta: 'No encontré esa guía entre los envíos disponibles para tu cuenta.',
         });
       }
       const ultimoEvento = envio.eventos.at(-1);
@@ -768,8 +918,12 @@ router.post('/chatbot', async (req, res, next) => {
     }
 
     if (lower.includes('alerta') || lower.includes('falla') || lower.includes('sensor')) {
-      const fallas = db.sensores.filter((s) => s.estado === 'falla');
-      const alertasIA = db.seguimiento.filter((s) => s.tipo_evento === 'alerta_ia');
+      const puedeVerAlertas = [1, 2].includes(req.user.id_rol);
+      const fallas = puedeVerAlertas ? db.sensores.filter((s) => s.estado === 'falla') : [];
+      const visibleIds = new Set(visibleEnvios.map((envio) => envio.id_envio));
+      const alertasIA = puedeVerAlertas
+        ? db.seguimiento.filter((s) => s.tipo_evento === 'alerta_ia' && visibleIds.has(s.id_envio))
+        : [];
       return res.json({
         ok: true,
         respuesta: `Hay ${fallas.length} sensor(es) en falla (${fallas.map((f) => f.codigo_sensor).join(', ')}) y ${alertasIA.length} alerta(s) de tráfico IA activa(s). Puedes verlas en el panel "Alertas e IoT".`,
@@ -785,8 +939,8 @@ router.post('/chatbot', async (req, res, next) => {
     }
 
     if (lower.includes('pendiente') || lower.includes('envio') || lower.includes('pedido')) {
-      const pend = db.envios.filter((e) => e.estado === 'pendiente').map((e) => e.codigo_envio);
-      const trans = db.envios.filter((e) => e.estado === 'en_transito').map((e) => e.codigo_envio);
+      const pend = visibleEnvios.filter((e) => e.estado === 'pendiente').map((e) => e.codigo_envio);
+      const trans = visibleEnvios.filter((e) => e.estado === 'en_transito').map((e) => e.codigo_envio);
       return res.json({
         ok: true,
         respuesta: `Resumen actual: ${trans.length} envío(s) en tránsito (${trans.join(', ')}) y ${pend.length} pendiente(s) (${pend.join(', ')}). Escribe un código FLX-... para ver su ubicación exacta.`,
@@ -796,7 +950,7 @@ router.post('/chatbot', async (req, res, next) => {
     return res.json({
       ok: true,
       respuesta:
-        'Soy el asistente FLUX IA. Puedo consultar el estado de cualquier guía (ej. "FLX-20260002"), revisar "alertas", listar "envíos pendientes" o darte información de "planes".',
+        'Puedo consultar el estado de tus guías, revisar alertas y listar tus envíos pendientes. Escribe el código de una guía o pregunta por alertas y pendientes.',
     });
   } catch (error) {
     return next(error);

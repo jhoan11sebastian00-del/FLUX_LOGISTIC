@@ -8,7 +8,7 @@ import { useDocumentTitle } from '../hooks/useDocumentTitle.js';
 const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
 const PHONE_REGEX = /^\d{7,15}$/;
 const VEHICULOS_VALIDOS = ['1-3', '4-10', '11+'];
-const ROLES_REGISTRO = ['coordinador', 'conductor'];
+const ROLES_REGISTRO = ['cliente', 'coordinador', 'conductor'];
 
 const INITIAL_LOGIN = { usuario: '', contrasena: '' };
 const INITIAL_REGISTRO = {
@@ -88,7 +88,7 @@ export default function AuthPage({ initialTab = 'login' }) {
     tab === 'registro'
       ? 'Crear Cuenta Empresarial | FLUX Logistic'
       : 'Iniciar Sesión | FLUX Logistic',
-    'Accede al panel de control Pyme de FLUX Logistic o crea una cuenta para gestionar tus rutas.'
+    'Ingresa a tu panel FLUX o crea una cuenta según tu rol operativo.'
   );
 
   if (authLoading) {
@@ -96,7 +96,7 @@ export default function AuthPage({ initialTab = 'login' }) {
   }
 
   if (user) {
-    return <Navigate to="/menu" replace />;
+    return <Navigate to="/panel" replace />;
   }
 
   const isSubmitting = status.type === 'loading';
@@ -155,7 +155,7 @@ export default function AuthPage({ initialTab = 'login' }) {
       }
 
       setUser(data.user);
-      navigate('/menu', { replace: true });
+      navigate('/panel', { replace: true });
     } catch {
       setStatus({
         type: 'error',
@@ -240,12 +240,6 @@ export default function AuthPage({ initialTab = 'login' }) {
         message: 'Error de red al intentar crear tu cuenta.',
       });
     }
-  };
-
-  const fillDemoCredentials = () => {
-    setLoginValues({ usuario: 'admin', contrasena: '1234' });
-    setLoginErrors({});
-    setStatus({ type: 'idle', message: '' });
   };
 
   return (
@@ -374,18 +368,6 @@ export default function AuthPage({ initialTab = 'login' }) {
                   {isSubmitting ? <Spinner label="Verificando acceso..." /> : 'Iniciar Sesión'}
                 </button>
 
-                <div className="demo-box">
-                  <span>
-                    Usuario demo: <strong>admin</strong> · Clave: <strong>1234</strong>
-                  </span>
-                  <button
-                    type="button"
-                    className="btn-link"
-                    onClick={fillDemoCredentials}
-                  >
-                    Autocompletar
-                  </button>
-                </div>
               </form>
             </div>
           ) : (
@@ -513,6 +495,7 @@ export default function AuthPage({ initialTab = 'login' }) {
                     aria-invalid={Boolean(regTouched.rol && regErrors.rol)}
                     aria-describedby={regErrors.rol ? `${baseId}-rrol-err` : undefined}
                   >
+                    <option value="cliente">Cliente</option>
                     <option value="coordinador">Coordinador de Flota</option>
                     <option value="conductor">Conductor</option>
                   </select>

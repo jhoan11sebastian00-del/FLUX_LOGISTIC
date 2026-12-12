@@ -11,22 +11,20 @@ const HomePage = lazy(() => import('./pages/HomePage.jsx'));
 const NosotrosPage = lazy(() => import('./pages/NosotrosPage.jsx'));
 const ContactoPage = lazy(() => import('./pages/ContactoPage.jsx'));
 const AuthPage = lazy(() => import('./pages/AuthPage.jsx'));
-const MenuPage = lazy(() => import('./pages/MenuPage.jsx'));
+const RoleDashboardPage = lazy(() => import('./pages/RoleDashboardPage.jsx'));
 const NotFoundPage = lazy(() => import('./pages/NotFoundPage.jsx'));
-const PrototipoPage = lazy(() => import('./pages/PrototipoPage.jsx'));
-const ArquitecturaPage = lazy(() => import('./pages/ArquitecturaPage.jsx'));
 
 function AppContent() {
   const location = useLocation();
   const { sessionError, refreshSession, loading: sessionLoading } = useAuth();
-  const esConsola = location.pathname.startsWith('/prototipo');
+  const esPanel = location.pathname === '/panel';
 
   return (
     <div className="app-shell">
       <a className="skip-link" href="#main-content">
         Saltar al contenido principal
       </a>
-      {!esConsola && <Navbar />}
+      {!esPanel && <Navbar />}
       {sessionError && (
         <div className="session-alert" role="alert">
           <span>{sessionError}</span>
@@ -43,14 +41,12 @@ function AppContent() {
             <Route path="/contacto" element={<ContactoPage />} />
             <Route path="/login" element={<AuthPage initialTab="login" />} />
             <Route path="/registro" element={<AuthPage initialTab="registro" />} />
-            <Route path="/menu" element={<MenuPage />} />
-            <Route path="/prototipo" element={<PrototipoPage />} />
-            <Route path="/arquitectura" element={<ArquitecturaPage />} />
+            <Route path="/panel" element={<RoleDashboardPage />} />
             <Route path="*" element={<NotFoundPage />} />
           </Routes>
         </Suspense>
       </div>
-      {!esConsola && <Footer />}
+      {!esPanel && <Footer />}
     </div>
   );
 }

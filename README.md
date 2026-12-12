@@ -5,59 +5,47 @@ Plataforma web de optimización logística de última milla con enfoque para pym
 ## Tecnologías
 
 - **Frontend:** React 19, React Router, Vite, HTML5 semántico, CSS3 moderno (Grid, Flexbox, variables CSS).
-- **Backend:** Node.js, Express 5, API REST con persistencia en archivo JSON local (`src/server/data/db.json`), hashing de contraseñas con `crypto.scryptSync` y sesiones mediante cookies `httpOnly` firmadas.
+- **Backend:** Node.js, Express 5, API REST conectada a MySQL 8 mediante `mysql2`, hashing de contraseñas con `crypto.scryptSync` y sesiones mediante cookies `httpOnly` firmadas.
 - **Activos optimizados:** Imágenes comprimidas en formato `.webp` e íconos SVG inline.
 
-## Instalación y ejecución
+## Configuración y ejecución
 
 1. Instalar dependencias:
    ```bash
    npm install
    ```
 
-2. Ejecutar en modo desarrollo (Frontend React + Backend Express):
+2. Copiar `.env.example` a `.env` y completar `DB_USER`, `DB_PASSWORD` y
+   `FLUX_SESSION_SECRET`. La base `flux_logistic` debe tener cargado el esquema
+   local `BD_FLUX.sql`; el servidor valida y aplica únicamente ampliaciones no
+   destructivas al arrancar.
+
+3. Ejecutar en modo desarrollo (Frontend React + Backend Express):
    ```bash
    npm run dev
    ```
    - Frontend: `http://localhost:5173`
    - API Backend: `http://localhost:3000`
 
-3. Compilar y ejecutar en modo producción:
+4. Compilar y ejecutar en modo producción:
    ```bash
    npm run build
    npm start
    ```
    - Aplicación completa: `http://localhost:3000`
 
-## Recorridos del prototipo
+## Páginas y paneles
 
 - `/` presenta la propuesta comercial y el flujo de última milla.
-- `/prototipo` abre la consola de demostración por rol: administrador, coordinador,
-  conductor y cliente.
-- `/arquitectura` expone el análisis de requisitos, alcance MVP, flujo de datos,
-  decisiones de arquitectura y criterios de validación.
+- `/nosotros` y `/contacto` contienen información pública y el formulario comercial.
+- `/panel` requiere sesión y abre el panel correspondiente al rol guardado en MySQL:
+  administrador, coordinador, conductor o cliente.
 
-La consola usa datos de ejemplo en memoria del navegador; sus filtros y cambios de
-estado no se persisten. La sugerencia de ruta usa vecino más próximo sobre
-coordenadas de muestra: no es navegación vial ni optimización de producción. El API
-Express sí demuestra contratos REST para autenticación, contacto y operación, con
-persistencia local en JSON para desarrollo. No usar la base de datos ni las
-credenciales demo para información real.
+Los envíos, paquetes, usuarios, rutas, flota, contactos y eventos de seguimiento
+se leen y persisten en MySQL. No hay persistencia JSON como respaldo: si la conexión
+a la base falla, el servidor no inicia.
 
-## Dirección de arquitectura
-
-Para validar la experiencia se conserva el monolito modular React + Express actual.
-En una evolución del MVP, PostgreSQL sería la fuente canónica para datos operativos
-normalizados; Firebase podría añadirse de forma acotada para autenticación gestionada
-o telemetría de alta frecuencia. No se recomienda duplicar los estados transaccionales
-de los envíos en ambas bases.
-
-La arquitectura y sus decisiones se explican en `/arquitectura` y sintetizan el
-análisis de requisitos, modelo de datos, navegación y propuesta de negocio del
-prototipo. Los documentos fuente y evidencias originales se conservan fuera de este
-repositorio.
-
-## Calidad y optimización web
+## Calidad web
 
 La checklist de diseño adaptable, formularios, estados UX, SEO, activos y rendimiento,
 junto con los criterios de aceptación y el plan priorizado, está en
@@ -65,7 +53,10 @@ junto con los criterios de aceptación y el plan priorizado, está en
 La validación local disponible es `npm run build` y `git diff --check`; el proyecto
 aún no declara un runner automatizado de pruebas.
 
-## Credenciales demo
+## Acceso local opcional
 
-- **Usuario:** `admin`
-- **Contraseña:** `1234` (solo demostración local)
+- Las cuentas con hashes de contraseña de marcador de posición del SQL pueden
+  habilitarse localmente al configurar `FLUX_DEMO_CREDENTIALS=true` y
+  `FLUX_DEMO_PASSWORD` en `.env`. Esta opción está desactivada en producción.
+- También puedes crear cuentas públicas con rol de cliente, coordinador o conductor.
+  La creación de cuentas de administrador no está disponible en el registro público.
